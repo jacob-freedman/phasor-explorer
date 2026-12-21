@@ -472,9 +472,54 @@ html[data-layout="portrait"] .ph-score {
   right: 0;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 18px;
+  justify-content: flex-start;
+  gap: 22px;
   pointer-events: none;
+}
+html[data-layout="portrait"] .ph-score-cards { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.ph-zoom { display: none; }
+/* phone "Phasor zoom" selector: the levels in a grid, a glass marker slides to the current one */
+html[data-layout="portrait"] .ph-zoom { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+html[data-layout="portrait"] .ph-zoom .k { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ph-zoom .zgrid {
+  --zcell-w: 40px;
+  --zcell-h: 22px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--zcols, 2), var(--zcell-w));
+  grid-auto-rows: var(--zcell-h);
+}
+.ph-zoom .zl {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  transition: color var(--zglass-ms, 520ms) ease;
+}
+.ph-zoom .zl.on { color: var(--ink); font-weight: 500; }
+.ph-zoom .zglass {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--zcell-w);
+  height: var(--zcell-h);
+  border-radius: 8px;
+  transform: translate(calc(var(--zc, 0) * var(--zcell-w)), calc(var(--zr, 0) * var(--zcell-h)));
+  transition: transform var(--zglass-ms, 520ms) cubic-bezier(0.34, 1.45, 0.5, 1);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.18));
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
+  backdrop-filter: blur(6px) saturate(1.4);
+}
+html[data-theme="dark"] .ph-zoom .zglass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 html[data-layout="portrait"] .score { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 html[data-layout="portrait"] .score .k { font-size: 12px; color: var(--muted); }

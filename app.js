@@ -207,10 +207,11 @@ const PHONE_SPEC_H_RANGE = [250, 470]; // limits on the fitted spectrum height (
 const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than this (viewBox units)
 // Phone phasor panel: a column right of the axes holds the zoom (relative to the +/-1 view) at
 // the top and, centred in the space below it, flip-card displays of |D_k| and arg D_k.
-const ZOOM_LABEL_PX = 11.5, ZOOM_VALUE_PX = 15;
-const ZOOM_PULSE_S = 0.45;            // on a zoom-level change the zoom value and the corner limits
-const ZOOM_PULSE_AMP = 0.25;          // swell by this fraction (about each label's center) and settle back
-const ZOOM_BLOCK_H = 46;              // viewBox units taken by the zoom readout at the column top
+// phone "Phasor zoom" selector (HTML, beneath the score cards): the levels of PHONE_PH_LEVELS as
+// zoom factors relative to the +/-1 view, in a grid; a glass marker slides to the current level
+const ZOOM_GRID_COLS = 2;              // levels per row
+const ZOOM_DECIMALS = 2;               // 10.00x, 4.00x, 1.54x, 1.00x
+const ZOOM_GLASS_MS = 520;             // slide time of the glass marker (CSS transition)
 const SCORE_MIN_INTERVAL_MS = 120;    // score cards change at most this often (no flicker while dragging)
 const SCORE_ARG_DECIMALS = { portrait: 0, desktop: 1 };   // arg D_k score card (whole degrees fit the phone column)
 
@@ -440,13 +441,6 @@ function update(dt) {
   v.cy = approach(v.cy, cyG, dt, VIEW_TAU_S);
   const vt = 1e-3 * v.half;
   if (Math.abs(v.half - v.goal) > vt || Math.abs(v.cx - cxG) > vt || Math.abs(v.cy - cyG) > vt) busy = true;
-  // a new zoom level starts the pulse on the zoom readout and corner limits (phone)
-  if (state.lastGoal != null && v.goal !== state.lastGoal && !REDUCED_MOTION) state.zoomPulseT = 0;
-  state.lastGoal = v.goal;
-  if (state.zoomPulseT != null) {
-    state.zoomPulseT += dt;
-    if (state.zoomPulseT >= ZOOM_PULSE_S) state.zoomPulseT = null; else busy = true;
-  }
   const view = currentView(v);
 
   // --- overlap offsets (px), smoothed ---
@@ -713,16 +707,6 @@ function arrowPolygon(q0, q1, lw) {
   return pts.map((p) => `${r2(p[0])},${r2(p[1])}`).join(" ");
 }
 
-// zoom-level change pulse: a transform that swells text about (x, y) and settles back
-const textCenterX = (x, str, anchor, px) => {           // estimated horizontal center of a text run
-  const w = 0.56 * px * str.length;
-  return anchor === "end" ? x - w / 2 : anchor === "start" ? x + w / 2 : x;
-};
-function pulseAttr(x, y) {
-  if (state.zoomPulseT == null) return "";
-  const k = 1 + ZOOM_PULSE_AMP * Math.sin(Math.PI * clamp(state.zoomPulseT / ZOOM_PULSE_S, 0, 1));
-  return `transform="translate(${r2(x)} ${r2(y)}) scale(${k.toFixed(3)}) translate(${r2(-x)} ${r2(-y)})"`;
-}
 function renderPhasor(sc, pub, id, hv = null) {
   const { view } = sc;
   const X = (x) => PH.L + (x - view.x0) * view.scale;
@@ -752,7 +736,7 @@ function renderPhasor(sc, pub, id, hv = null) {
     // phone: no ticks; the limits are written at the bottom-left, bottom-right and top-left corners
     const tp = PH.TICK_PX, h = sc.half;
     const fmt = (v) => minus(String(+v.toPrecision(3)));
-    const lab = (x, y, s, anchor) => text(x, y, s, anchor, pulseAttr(textCenterX(x, s, anchor, tp), y - 0.35 * tp), tp);
+    const lab = (x, y, s, anchor) => text(x, y, s, anchor, "", tp);
     layers.frame += lab(PH.L - 4, y1px + tp + 2, fmt(-h), "end");            // (-h, -h)
     layers.frame += lab(x1px, y1px + tp + 2, fmt(h), "middle");              // x = +h
     layers.frame += lab(PH.L - 4, PH.T + 0.7 * tp, fmt(h), "end");           // y = +h
@@ -789,13 +773,6 @@ function renderPhasor(sc, pub, id, hv = null) {
   layers.frame += axesFrame(PH.L, PH.T, PH.S, PH.S);
   if (!pub) {
     const lab = `<tspan font-style="italic">D</tspan>${SUB(sc.k, "")}`;
-    if (PH.INSIDE) {                     // zoom relative to the +/-1 view, top of the side column
-      const x = x1px + 14, z = 1 / sc.half;
-      layers.frame += text(x, PH.T + 12, "Zoom", "start", `fill-opacity="0.75"`, ZOOM_LABEL_PX);
-      const zs = `${z.toFixed(2)}\u00d7`;                                     // always 2 decimals: no reflow
-      layers.frame += text(x, PH.T + 31, zs, "start", `font-weight="600" style="font-variant-numeric: tabular-nums" ${
-        pulseAttr(textCenterX(x, zs, "start", ZOOM_VALUE_PX), PH.T + 26)}`, ZOOM_VALUE_PX);
-    }
     if (PH.INSIDE) {                     // axis names right against the axes
       layers.frame += text(PH.L + PH.S / 2, y1px + 18, `Re ${lab}`);
       layers.frame += vLabel(PH.L - 10, PH.T + PH.S / 2, `Im ${lab}`);
@@ -971,7 +948,7 @@ function fitPhone() {
   }
   const sc = document.getElementById("ph-score").style;
   sc.left = `${((PH.L + PH.S) / PH.W) * 100}%`;
-  sc.top = `${((PH.T + ZOOM_BLOCK_H) / PH.H) * 100}%`;
+  sc.top = `${(PH.T / PH.H) * 100}%`;
   sc.bottom = `${(g.B0 / PH.H) * 100}%`;
   sizePhoneSvg(svgSpec, SPEC); sizePhoneSvg(svgPh, PH);
   return changed;
@@ -1137,7 +1114,7 @@ function setHarmonic(k) {
 
 // score cards: |D_k| and arg D_k as flip-card displays, numbers in pale green. Desktop: in the
 // readout row above the phasor plot; phone: in the column beside the phasor axes.
-const scoreEl = document.getElementById("ph-score");
+const scoreEl = document.getElementById("ph-score-cards");
 let scoreK = null, scoreHost = null, scoreLast = 0, scoreShown = "";
 function renderScore(m) {
   const mode = layoutMode(), host = mode === "portrait" ? scoreEl : readoutsEl;
@@ -1263,6 +1240,33 @@ function render() {
   svgSpec.innerHTML = renderSpectrum(sc.spec, false, "live-spec", hv);
   svgPh.innerHTML = renderPhasor(sc.ph, false, "live-ph", hv);
   renderScore(sc.model);
+  renderZoomSel(sc.ph);
+}
+
+// phone zoom selector: built once; the glass marker is moved (CSS transition) when the level changes
+const zoomSelEl = document.getElementById("ph-zoom");
+let zoomSelIdx = null;
+function renderZoomSel(ph) {
+  if (layoutMode() !== "portrait") return;
+  const lv = PHONE_PH_LEVELS;
+  if (!zoomSelEl.dataset.built) {
+    zoomSelEl.style.setProperty("--zcols", ZOOM_GRID_COLS);
+    zoomSelEl.style.setProperty("--zglass-ms", `${REDUCED_MOTION ? 0 : ZOOM_GLASS_MS}ms`);
+    const order = lv.map((h, i) => i).sort((a, b) => lv[a] - lv[b]);      // most zoomed first
+    zoomSelEl.innerHTML = `<span class="k">Phasor zoom</span><div class="zgrid"><span class="zglass"></span>${
+      order.map((i, j) => `<span class="zl" data-i="${i}" data-slot="${j}">${(1 / lv[i]).toFixed(ZOOM_DECIMALS)}\u00d7</span>`).join("")}</div>`;
+    zoomSelEl.dataset.built = "1";
+  }
+  // level shown: the one nearest the current goal half-width
+  let idx = 0;
+  for (let i = 1; i < lv.length; i++) if (Math.abs(lv[i] - ph.half) < Math.abs(lv[idx] - ph.half)) idx = i;
+  if (idx === zoomSelIdx) return;
+  zoomSelIdx = idx;
+  const cell = zoomSelEl.querySelector(`.zl[data-i="${idx}"]`), slot = +cell.dataset.slot;
+  const g = zoomSelEl.querySelector(".zglass");
+  g.style.setProperty("--zc", slot % ZOOM_GRID_COLS);
+  g.style.setProperty("--zr", Math.floor(slot / ZOOM_GRID_COLS));
+  for (const c of zoomSelEl.querySelectorAll(".zl")) c.classList.toggle("on", c === cell);
 }
 
 
