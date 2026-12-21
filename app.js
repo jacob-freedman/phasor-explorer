@@ -99,7 +99,7 @@ const PHONE_FIXED_LIMITS_INIT = false; // ... and on a phone: axes track the cur
 // Phasor plane: centred on the origin, half-width one of PHONE_PH_LEVELS. It steps out a level
 // once the chain reaches PHONE_PH_OUT_FRAC of the current half-width, and back in only once the
 // chain fits inside PHONE_PH_IN_FRAC of the smaller one (hysteresis: no flicker at a threshold).
-const PHONE_TRACK_PAD = 1.1;
+const PHONE_TRACK_PAD = 1.5;               // headroom above the tallest line for the hover risers + bracket
 const PHONE_TRACK_MIN_YMAX = 0.02;   // smallest comb ymax (fraction of P0)
 const PHONE_PH_LEVELS = [0.1, 0.25, 0.5, 1.0];   // |D| units; |D_k| <= 1 so 1.0 always holds it
 const PHONE_PH_OUT_FRAC = 0.9;
