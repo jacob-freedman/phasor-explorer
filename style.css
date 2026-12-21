@@ -445,33 +445,38 @@ html[data-layout="portrait"] .settings-btn {
 
 html[data-layout="portrait"] .stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 128px;
-  grid-template-areas: "spec spec" "ph side";
-  grid-template-rows: auto auto;
-  gap: 8px 8px;
-  padding: 0 12px calc(118px + env(safe-area-inset-bottom));
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "side" "spec" "ph";
+  grid-template-rows: auto auto auto;
+  gap: 8px;
+  padding: 0 12px calc(92px + env(safe-area-inset-bottom));
 }
 html[data-layout="portrait"] .blank-cell,
 html[data-layout="portrait"] .det-cell,
 html[data-layout="portrait"] .beta-cell { display: none; }
 html[data-layout="portrait"] .spec-cell { grid-area: spec; }
 html[data-layout="portrait"] .ph-cell { grid-area: ph; }
+/* Q bar: Maximize, Qi, Qi/Qe in one row; |D_k| and arg D_k are drawn inside the phasor plot */
 html[data-layout="portrait"] .readouts {
   grid-area: side;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 10px;
+  flex-direction: row;
+  align-items: center;
   padding: 0;
 }
-html[data-layout="portrait"] .readouts .live { gap: 12px; }
-html[data-layout="portrait"] .readouts .params { flex-direction: column; align-items: stretch; gap: 8px; }
+html[data-layout="portrait"] .readouts .live { display: none; }
+html[data-layout="portrait"] .readouts .params {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+html[data-layout="portrait"] .params .scrub { flex-direction: row; align-items: center; gap: 5px; }
 html[data-layout="portrait"] .stat .v { font-size: 18px; line-height: 1.15; }
 html[data-layout="portrait"] .stat { gap: 0; }
 html[data-layout="portrait"] .scrub { gap: 3px; }
-html[data-layout="portrait"] .opt-btn { align-self: stretch; height: 34px; padding: 0 8px; font-size: 12.5px; }
+html[data-layout="portrait"] .opt-btn { flex: none; height: 34px; padding: 0 9px; font-size: 12.5px; }
 html[data-layout="portrait"] .scrub { align-items: flex-start; }
-html[data-layout="portrait"] .readouts .params { gap: 8px; }
 html[data-layout="portrait"] .fc { --fc-w: 15px; --fc-h: 24px; font-size: 17px; }
 html[data-layout="portrait"] .fc-dot { font-size: 17px; margin-bottom: 2px; }
 html[data-layout="portrait"] .fd-exp .fc { --fc-w: 11px; --fc-h: 16px; font-size: 11px; }
@@ -488,22 +493,22 @@ html[data-layout="portrait"] .dock {
   right: 0;
   bottom: 0;
   z-index: 40;
-  padding: 4px 14px calc(6px + env(safe-area-inset-bottom));
+  padding: 2px 14px calc(4px + env(safe-area-inset-bottom));
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
 }
-html[data-layout="portrait"] .dock-row { position: relative; height: 50px; margin: 0 100px 0 60px; }
+html[data-layout="portrait"] .dock-row { position: relative; height: 38px; margin: 0 100px 0 60px; }
 html[data-layout="portrait"] .dock .hslider { position: absolute; inset: 0; }
-html[data-layout="portrait"] .dock .hslider .track { bottom: 23px; }
-html[data-layout="portrait"] .dock .hslider .hit { left: -14px; right: -14px; height: 50px; }
-html[data-layout="portrait"] .dock .thumb { width: 28px; height: 28px; bottom: 11px; margin-left: -14px; margin-top: 0; left: 0; }
-html[data-layout="portrait"] .dock .slider-label { right: 100%; left: auto; bottom: 16px; margin-right: 26px; transform: none; font-size: 15px; }
+html[data-layout="portrait"] .dock .hslider .track { bottom: 17px; }
+html[data-layout="portrait"] .dock .hslider .hit { left: -14px; right: -14px; height: 38px; }
+html[data-layout="portrait"] .dock .thumb { width: 24px; height: 24px; bottom: 7px; margin-left: -12px; margin-top: 0; left: 0; }
+html[data-layout="portrait"] .dock .slider-label { right: 100%; left: auto; bottom: 10px; margin-right: 26px; transform: none; font-size: 15px; }
 html[data-layout="portrait"] .dock .bubble {
   left: auto !important;
   right: -100px;
-  bottom: 14px;
+  bottom: 9px;
   width: 92px;
   margin: 0;
   transform: none;

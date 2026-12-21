@@ -13,7 +13,8 @@
 const WAVELENGTH_NM = 730.0;
 const F_MOD_GHZ = 2.5;
 const QI = 1e6;
-const QE = 1e6;                    // Qi/Qe = 1 (critical coupling) at load
+const QRATIO_INIT = 3;              // Qi/Qe at load (> 1: over-coupled)
+const QE = QI / QRATIO_INIT;
 const GAMMA_I_GHZ = null;            // field decay rate / 2pi; both set -> override QI, QE
 const GAMMA_E_GHZ = null;
 const Q_MIN = 1e4;                   // range of the scrubbable Qi display
@@ -170,16 +171,31 @@ const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover
 // Desktop panels are 600 x 600 units. On a phone the panels get a smaller viewBox with the same
 // margins, so text and strokes stay a readable size when the panel is ~350 px wide.
 // Two layouts. Desktop: spectrum | beta slider | phasors. Phone (narrow window): everything on
-// one screen: spectrum across the top, phasors + readouts below it, sliders in a bottom dock,
-// settings in a pull-up sheet. On the phone the power transmission |t|^2 is drawn on the comb
-// axes (T2H = 0) and the phase transmission is a thin strip, to save height; the spectrum's
-// height (SPEC.H) is then fitted to the screen (see fitPhoneSpectrum).
+// one screen, top to bottom: Maximize + Q displays, spectrum, phasor plot (full width), sliders
+// in a bottom dock; settings in a pull-up sheet. On the phone the |t|^2 and phase panels are
+// short, tick labels are smaller (TICK_PX), the phasor tick labels and |D_k|, arg D_k sit inside
+// the axes (INSIDE), and the heights of both plots are fitted to the screen (fitPhone).
+// (T2H = 0 would draw |t|^2 on the comb axes instead of in its own panel.)
 const MOBILE_MAX_WIDTH_PX = 760;     // phone layout at or below this window width
 const GEOM = {
-  desktop:  { spec: { W: 600, H: 600, T2H: 96, ARGH: 96, GAP: 14 }, ph: { W: 600, H: 600, L: 92, T: 22, S: 488 } },
-  portrait: { spec: { W: 400, H: 300, T2H: 0, ARGH: 50, GAP: 10 }, ph: { W: 300, H: 278, L: 76, T: 12, S: 212 } },
+  desktop:  { spec: { W: 600, H: 600, B: 66, T2H: 96, ARGH: 96, GAP: 14, TICK_PX: 15, XLAB_DY: 12 },
+              ph: { W: 600, H: 600, L: 92, T: 22, S: 488, INSIDE: false, TICK_PX: 15 } },
+  // phone phasor: L0/R0 = side margins, B0 = room under the axes; H, S and L are set by fitPhone
+  portrait: { spec: { W: 400, H: 260, B: 46, T2H: 38, ARGH: 38, GAP: 12, TICK_PX: 12.5, XLAB_DY: 5 },
+              ph: { W: 400, H: 300, L: 30, T: 6, S: 268, L0: 30, R0: 6, B0: 26, INSIDE: true, TICK_PX: 12.5 } },
 };
-const PHONE_SPEC_H_RANGE = [230, 470]; // limits on the fitted spectrum height (viewBox units)
+const PHONE_SPEC_H_RANGE = [250, 470]; // limits on the fitted spectrum height (viewBox units)
+const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than this (viewBox units)
+// |D_k| and arg D_k inside the phone phasor axes: preferred corners in order (upper right, upper
+// left, lower right, lower left). When a phasor comes within RD_CLEAR_PX of the box the readout
+// fades out and back in at the first clear corner.
+const RD_BOX = { w: 104, h: 40, pad: 7 };  // viewBox units
+const RD_CLEAR_PX = 6;
+const RD_FADE_S = 0.16;                  // fade-out (and fade-in) time
+const RD_LABEL_PX = 12.5, RD_VALUE_PX = 16;
+const INSIDE_LABEL_FADE_PX = [10, 22];  // phone phasor plot: an inside tick label is hidden when a
+                                        // phasor passes within the first distance of it, fully
+                                        // shown beyond the second (viewBox units, from its centre)
 const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
 const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
 function setGeometry(mode) {
@@ -209,6 +225,11 @@ const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").mat
 // =============================================================================
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function distToSegment(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+  const t = L2 > 0 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2, 0, 1) : 0;
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
 const lerp = (a, b, f) => a + (b - a) * f;
 const easeInOutCubic = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
 const r2 = (v) => (Math.round(v * 100) / 100).toString();
@@ -264,6 +285,7 @@ class Spring {
 // =============================================================================
 
 const state = {
+  rd: { corner: 0, a: 1, next: null },   // phone: corner and opacity of the in-plot readout
   D: new Spring(DETUNING_INIT_GHZ),
   beta: new Spring(INTRO_FROM_BETA, BETA_INIT),
   k: HARMONIC_INIT,
@@ -308,6 +330,68 @@ function segmentsOverlap(a0, a1, b0, b1, distTol) {
   if (Math.max(Math.abs(rel[0][1]), Math.abs(rel[1][1])) > distTol) return false;
   const s0 = Math.min(rel[0][0], rel[1][0]), s1 = Math.max(rel[0][0], rel[1][0]);
   return Math.min(s1, La) - Math.max(s0, 0) > distTol;
+}
+
+// --- phone: |D_k|, arg D_k inside the phasor axes ---------------------------------------
+function phScreen(view) {
+  return [(x) => PH.L + (x - view.x0) * view.scale, (y) => PH.T + (view.y1 - y) * view.scale];
+}
+function phSegments(ph) {                 // on-screen phasor segments (viewBox units)
+  const [X, Y] = phScreen(ph.view);
+  const segs = ph.arrows.filter((a) => a.alpha > 0.05).map((a) => [
+    [X(a.p0[0]) + a.off[0], Y(a.p0[1]) + a.off[1]], [X(a.p1[0]) + a.off[0], Y(a.p1[1]) + a.off[1]]]);
+  if (ph.showResultant) segs.push([[X(0), Y(0)], [X(ph.Bp[0]), Y(ph.Bp[1])]]);
+  return segs;
+}
+function rdBoxes() {                       // UR, UL, LR, LL
+  const { w, h, pad } = RD_BOX, x1 = PH.L + PH.S, y1 = PH.T + PH.S;
+  const bottom = y1 - (TICK_LEN + 10 + PH.TICK_PX);      // clear of the inside x tick labels
+  const L = PH.L + TICK_LEN + pad, R = x1 - pad;
+  return [
+    { x0: R - w, x1: R, y0: PH.T + pad, right: true },
+    { x0: L, x1: L + w, y0: PH.T + pad, right: false },
+    { x0: R - w, x1: R, y0: bottom - h, right: true },
+    { x0: L, x1: L + w, y0: bottom - h, right: false },
+  ].map((b) => ({ ...b, y1: b.y0 + h }));
+}
+function distSegRect(a, b, r) {           // min distance from segment ab to rectangle r
+  const inside = (p) => p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1;
+  if (inside(a) || inside(b)) return 0;
+  const c = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]];
+  let d = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const e0 = c[i], e1 = c[(i + 1) % 4];
+    if (segmentsCross(a, b, e0, e1)) return 0;
+    d = Math.min(d, distToSegment(e0, a, b), distToSegment(a, e0, e1), distToSegment(b, e0, e1));
+  }
+  return d;
+}
+function segmentsCross(p, q, r, s) {
+  const o = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  return o(p, q, r) !== o(p, q, s) && o(r, s, p) !== o(r, s, q);
+}
+function updateReadoutCorner(ph, dt) {
+  const rd = state.rd;
+  const boxes = rdBoxes(), segs = phSegments(ph);
+  const clearance = (i) => Math.min(Infinity, ...segs.map(([a, b]) => distSegRect(a, b, boxes[i])));
+  const clear = (i) => clearance(i) > RD_CLEAR_PX;
+  if (rd.next != null && clear(rd.corner)) rd.next = null;             // it moved away again
+  if (rd.next == null && !clear(rd.corner)) {
+    let pick = boxes.findIndex((_, i) => clear(i));
+    if (pick < 0) {                                                    // none clear: the least crowded
+      let best = -1;
+      boxes.forEach((_, i) => { const c = clearance(i); if (c > best) { best = c; pick = i; } });
+    }
+    if (pick !== rd.corner) rd.next = pick;
+  }
+  const step = REDUCED_MOTION ? 1 : dt / RD_FADE_S;
+  if (rd.next != null) {
+    rd.a = Math.max(0, rd.a - step);
+    if (rd.a <= 0) { rd.corner = rd.next; rd.next = null; }
+    return true;
+  }
+  if (rd.a < 1) { rd.a = Math.min(1, rd.a + step); return true; }
+  return false;
 }
 
 function update(dt) {
@@ -443,9 +527,10 @@ function update(dt) {
     spec: { D: m.D, lines, ymax: SPEC_YLIM ? SPEC_YLIM[1] : state.ymax,
             ymin: SPEC_YLIM ? SPEC_YLIM[0] : state.fixed ? FIXED_COMB_YLIM[0] : 0 },
     ph: { view, arrows, Bp, showResultant: SHOW_RESULTANT && m.sumAbs > 0 &&
-          Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k },
+          Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k, rd: readoutVals(m) },
     model: m,
   };
+  if (PH.INSIDE && updateReadoutCorner(state.scene.ph, dt)) busy = true;
   // --- hover highlight weights (ease in / out / cross-fade between arrows) ---
   if (state.hoverN != null && !state.hl.has(state.hoverN)) state.hl.set(state.hoverN, 0);
   for (const [n, w] of state.hl) {
@@ -488,8 +573,8 @@ function axesFrame(x, y, w, h) {
 function tickLine(x1, y1, x2, y2) {
   return `<line x1="${r2(x1)}" y1="${r2(y1)}" x2="${r2(x2)}" y2="${r2(y2)}" stroke="${TH.axes}" stroke-width="${TICK_W}" stroke-linecap="round"/>`;
 }
-function text(x, y, s, anchor = "middle", extra = "") {
-  return `<text x="${r2(x)}" y="${r2(y)}" text-anchor="${anchor}" font-size="${FONT_PX}" fill="${TH.text}" ${extra}>${s}</text>`;
+function text(x, y, s, anchor = "middle", extra = "", size = FONT_PX) {
+  return `<text x="${r2(x)}" y="${r2(y)}" text-anchor="${anchor}" font-size="${size}" fill="${TH.text}" ${extra}>${s}</text>`;
 }
 function vLabel(x, y, s) {
   return `<text transform="translate(${r2(x)},${r2(y)}) rotate(-90)" text-anchor="middle" font-size="${FONT_PX}" fill="${TH.text}">${s}</text>`;
@@ -611,19 +696,21 @@ function renderSpectrum(sc, pub, id, hv = null) {
       if (GRID_SPECTRUM) layers.grid += `<line x1="${g.L}" y1="${r2(yy)}" x2="${g.L + g.PW}" y2="${r2(yy)}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
       // a comb label on the top edge would collide with the |t|^2 axis's "0" just above
       const onTopEdge = !overlay && ax.name === "comb" && yy - ax.top < 8;
-      if (!pub && !onTopEdge) layers.frame += text(g.L - 9, yy + 5, lab, "end");
+      if (!pub && !onTopEdge) layers.frame += text(g.L - 9, yy + 0.33 * g.TICK_PX, lab, "end", "", g.TICK_PX);
     }
   }
   if (!pub) {
     for (const f of xticks) {
       if (SPEC.PW < 280 && Math.abs(f) % 10 !== 0) continue;   // narrow panel: label every other tick
-      layers.frame += text(xs(f), argAx.top + argAx.h + 21, fmtTick(f, 5));
+      layers.frame += text(xs(f), argAx.top + argAx.h + 6 + g.TICK_PX, fmtTick(f, 5), "middle", "", g.TICK_PX);
     }
-    layers.frame += text(g.L + g.PW / 2, g.H - 12, "Detuning from carrier");
-    if (!overlay) layers.frame += vLabel2(24, g.T2_TOP + g.T2H / 2, "Power", "transmission");
+    layers.frame += text(g.L + g.PW / 2, g.H - g.XLAB_DY, "Detuning from carrier");
+    const shortPanels = g.T2H > 0 && g.T2H < 80;   // phone: panels too short for two-word labels
+    if (!overlay && shortPanels) layers.frame += vLabel(30, g.T2_TOP + g.T2H / 2, "Power");
+    else if (!overlay) layers.frame += vLabel2(24, g.T2_TOP + g.T2H / 2, "Power", "transmission");
     if (overlay) layers.frame += vLabel2(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power,", "transmission");
-    else layers.frame += vLabel(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power");
-    if (overlay) layers.frame += vLabel(30, g.ARG_TOP + g.ARGH / 2, "Phase");
+    else layers.frame += vLabel(shortPanels ? 30 : 24, g.COMB_TOP + g.COMBH / 2, shortPanels ? "Comb lines" : "Comb-line power");
+    if (overlay || shortPanels) layers.frame += vLabel(30, g.ARG_TOP + g.ARGH / 2, "Phase");
     else layers.frame += vLabel2(24, g.ARG_TOP + g.ARGH / 2, "Phase", "transmission");
   }
   return `<defs>${defs}</defs>` + Z_ORDER_SPECTRUM.map((k) => layers[k]).join("");
@@ -659,20 +746,48 @@ function renderPhasor(sc, pub, id, hv = null) {
   const defs = `<clipPath id="${id}-clip-ph"><rect x="${PH.L}" y="${PH.T}" width="${PH.S}" height="${PH.S}"/></clipPath>`;
 
   const step = niceStep(Math.max(view.x1 - view.x0, view.y1 - view.y0), 5);
+  // phasor segments on screen, for hiding inside tick labels that a phasor runs over
+  const inPlotReadout = !pub && PH.INSIDE && sc.rd;
+  const segs = PH.INSIDE ? phSegments(sc) : [];
+  const rdBox = inPlotReadout ? rdBoxes()[state.rd.corner] : null;
+  const labelAlpha = (cx, cy) => {
+    let d = Infinity;
+    for (const [q0, q1] of segs) d = Math.min(d, distToSegment([cx, cy], q0, q1));
+    const [d0, d1] = INSIDE_LABEL_FADE_PX;
+    let a = clamp((d - d0) / (d1 - d0), 0, 1);
+    // a tick label under the readout gives way to it
+    if (rdBox && cx > rdBox.x0 - 14 && cx < rdBox.x1 + 14 && cy > rdBox.y0 - 8 && cy < rdBox.y1 + 8) a *= 1 - state.rd.a;
+    return a;
+  };
+  const tp = PH.TICK_PX, edge = 1.6 * tp;           // inside labels: none at the corners
+  // a thin outline in the panel colour keeps inside labels readable over grid lines and the circle
+  const halo = `style="stroke: var(--surface); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round"`;
   for (let v = Math.ceil(view.x0 / step) * step; v <= view.x1 + 1e-12 * step; v += step) {
     const xx = X(v);
     if (xx < PH.L - 0.5 || xx > x1px + 0.5) continue;
     if (GRID_PHASOR) layers.grid += `<line x1="${r2(xx)}" y1="${PH.T}" x2="${r2(xx)}" y2="${y1px}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
     layers.frame += tickLine(xx, y1px, xx, y1px - TICK_LEN);
-    if (!pub) layers.frame += text(xx, y1px + 21, fmtTick(v, step));
+    if (pub) continue;
+    if (!PH.INSIDE) { layers.frame += text(xx, y1px + 21, fmtTick(v, step)); continue; }
+    if (xx - PH.L < edge || x1px - xx < edge) continue;
+    const ly = y1px - TICK_LEN - 6, a = labelAlpha(xx, ly - 0.35 * tp);
+    if (a > 0.01) layers.frame += text(xx, ly, fmtTick(v, step), "middle", `opacity="${r2(a)}" ${halo}`, tp);
   }
   for (let v = Math.ceil(view.y0 / step) * step; v <= view.y1 + 1e-12 * step; v += step) {
     const yy = Y(v);
     if (yy < PH.T - 0.5 || yy > y1px + 0.5) continue;
     if (GRID_PHASOR) layers.grid += `<line x1="${PH.L}" y1="${r2(yy)}" x2="${x1px}" y2="${r2(yy)}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
     layers.frame += tickLine(PH.L, yy, PH.L + TICK_LEN, yy);
-    // skip the label on the bottom edge: it would collide with the first x label in the corner
-    if (!pub && yy < y1px - 4) layers.frame += text(PH.L - 9, yy + 5, fmtTick(v, step), "end");
+    if (pub) continue;
+    if (!PH.INSIDE) {
+      // skip the label on the bottom edge: it would collide with the first x label in the corner
+      if (yy < y1px - 4) layers.frame += text(PH.L - 9, yy + 5, fmtTick(v, step), "end");
+      continue;
+    }
+    if (yy - PH.T < edge || y1px - yy < edge) continue;
+    const lx = PH.L + TICK_LEN + 6, lab = fmtTick(v, step);
+    const a = labelAlpha(lx + 0.28 * tp * lab.length, yy);
+    if (a > 0.01) layers.frame += text(lx, yy + 0.35 * tp, lab, "start", `opacity="${r2(a)}" ${halo}`, tp);
   }
   const ox = X(0), oy = Y(0);
   if (ox >= PH.L && ox <= x1px) layers.origin += `<line x1="${r2(ox)}" y1="${PH.T}" x2="${r2(ox)}" y2="${y1px}" stroke="${TH.origin}" stroke-opacity="${ORIGIN_LINE_ALPHA}" stroke-width="${ORIGIN_LINE_LW}"/>`;
@@ -706,8 +821,21 @@ function renderPhasor(sc, pub, id, hv = null) {
   layers.frame += axesFrame(PH.L, PH.T, PH.S, PH.S);
   if (!pub) {
     const lab = `<tspan font-style="italic">D</tspan>${SUB(sc.k, "")}`;
-    layers.frame += text(PH.L + PH.S / 2, PH.H - 12, `Re ${lab}`);
-    layers.frame += vLabel(20, PH.T + PH.S / 2, `Im ${lab}`);
+    if (inPlotReadout && state.rd.a > 0.01) {
+      const b = rdBox, ax = b.right ? b.x1 : b.x0, anchor = b.right ? "end" : "start";
+      const lk = `<tspan font-size="${RD_LABEL_PX}" fill-opacity="0.75">`;
+      const val = (v) => `<tspan font-size="${RD_VALUE_PX}" font-weight="600">${v}</tspan>`;
+      const style = `opacity="${r2(state.rd.a)}" style="font-variant-numeric: tabular-nums; stroke: var(--surface); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round"`;
+      layers.frame += text(ax, b.y0 + 15, `${lk}|<tspan font-style="italic">D</tspan>${SUB(sc.k, "|")}\u2002</tspan>${val(sc.rd.absB.toFixed(3))}`, anchor, style);
+      layers.frame += text(ax, b.y0 + 36, `${lk}arg <tspan font-style="italic">D</tspan>${SUB(sc.k, "")}\u2002</tspan>${val(sc.rd.arg)}`, anchor, style);
+    }
+    if (PH.INSIDE) {                     // axis names right against the axes
+      layers.frame += text(PH.L + PH.S / 2, y1px + 18, `Re ${lab}`);
+      layers.frame += vLabel(PH.L - 9, PH.T + PH.S / 2, `Im ${lab}`);
+    } else {
+      layers.frame += text(PH.L + PH.S / 2, PH.H - 12, `Re ${lab}`);
+      layers.frame += vLabel(20, PH.T + PH.S / 2, `Im ${lab}`);
+    }
   }
   return `<defs>${defs}</defs>` +
     `<g clip-path="url(#${id}-clip-ph)">${Z_ORDER_PHASOR.map((k) => layers[k]).join("")}</g>` +
@@ -850,23 +978,31 @@ function sizePhoneSvg(svg, g) {
   const w = svg.parentElement.clientWidth;
   if (w > 0) svg.style.height = `${(w * g.H) / g.W}px`;
 }
-// phone: make the spectrum as tall as the space left between the header, the phasor row and the dock
-function fitPhoneSpectrum() {
-  sizePhoneSvg(svgPh, PH);
-  if (layoutMode() !== "portrait") { sizePhoneSvg(svgSpec, SPEC); return false; }
+// phone: split the height left between the header, the Q bar and the dock between the two plots.
+// The phasor plot gets as much as it can (up to the full width) while the spectrum keeps at least
+// PHONE_SPEC_H_RANGE[0].
+function fitPhone() {
+  if (layoutMode() !== "portrait") { sizePhoneSvg(svgSpec, SPEC); sizePhoneSvg(svgPh, PH); return false; }
   const stage = document.querySelector(".stage");
   const header = document.querySelector(".top"), dock = document.getElementById("dock");
-  const row = Math.max(document.querySelector(".ph-cell").getBoundingClientRect().height,
-                       document.querySelector(".readouts").scrollHeight);
+  const bar = document.querySelector(".readouts");
   const cs = getComputedStyle(stage);
-  const used = header.offsetHeight + row + dock.offsetHeight +
-    parseFloat(cs.paddingTop) + parseFloat(cs.rowGap || 0) + 8;
-  const avail = window.innerHeight - used;
+  const used = header.offsetHeight + bar.offsetHeight + dock.offsetHeight +
+    parseFloat(cs.paddingTop) + 2 * parseFloat(cs.rowGap || 0) + 8;
   const wpx = svgSpec.parentElement.clientWidth || stage.clientWidth;
-  const H = clamp(Math.round((SPEC.W * avail) / wpx), PHONE_SPEC_H_RANGE[0], PHONE_SPEC_H_RANGE[1]);
-  const changed = H !== SPEC.H;
-  if (changed) { SPEC.H = H; deriveSpec(); setViewBoxes(); }
-  sizePhoneSvg(svgSpec, SPEC);
+  const availU = ((window.innerHeight - used) * SPEC.W) / wpx;      // both plots share width W
+  const g = GEOM.portrait.ph;
+  const sFull = PH.W - g.L0 - g.R0;
+  const phH = Math.round(clamp(availU - PHONE_SPEC_H_RANGE[0], PHONE_PH_MIN_H, PH.T + sFull + g.B0));
+  const specH = Math.round(clamp(availU - phH, PHONE_SPEC_H_RANGE[0], PHONE_SPEC_H_RANGE[1]));
+  const changed = specH !== SPEC.H || phH !== PH.H;
+  if (changed) {
+    SPEC.H = specH; deriveSpec();
+    PH.H = phH; PH.S = phH - PH.T - g.B0;
+    PH.L = g.L0 + (sFull - PH.S) / 2;                                   // centre the square axes
+    setViewBoxes();
+  }
+  sizePhoneSvg(svgSpec, SPEC); sizePhoneSvg(svgPh, PH);
   return changed;
 }
 function applyLayout() {
@@ -890,13 +1026,13 @@ function applyLayout() {
   setGeometry(mode);
   setViewBoxes();
   placeSliders();
-  fitPhoneSpectrum();
+  fitPhone();
   if (!layoutLive) return;
   update(0); render();
   restartTutorialForLayout();
 }
 window.addEventListener("resize", () => {
-  if (fitPhoneSpectrum() && layoutLive) { update(0); render(); }
+  if (fitPhone() && layoutLive) { update(0); render(); }
 });
 
 // --- phone settings sheet (harmonic, fixed axes, theme, tips) ---
@@ -958,11 +1094,15 @@ function setHarmonic(k) {
   wake();
 }
 
-let lastReadout = "";
-function renderReadouts(m) {
+function readoutVals(m) {
   const absB = Math.hypot(m.B[0], m.B[1]);
   const zero = !(m.sumAbs > 0) || absB < ZERO_TOL_REL * m.sumAbs;
   const arg = zero ? "\u2014" : `${minus((Math.atan2(m.B[1], m.B[0]) * 180 / Math.PI).toFixed(1))}\u00b0`;
+  return { absB, arg };
+}
+let lastReadout = "";
+function renderReadouts(m) {
+  const { absB, arg } = readoutVals(m);
   const k = m.k;
   const html =
     `<div class="stat"><span class="k">|<i>D</i><sub>${k}</sub>|</span><span class="v">${absB.toFixed(3)}</span></div>` +
@@ -1123,7 +1263,7 @@ function textQ(q) { const { m, e } = ledQ(q); return `${m} \u00d7 10^${e}`; }
 const PARAMS = {
   qi:    { min: Q_MIN, max: Q_MAX, value: GAMMA_I_GHZ == null ? QI : RATES.omegaR / (2 * RATES.gi), led: ledQ, text: textQ,
            label: `<i>Q</i><sub>i</sub>`, aria: "Intrinsic Q" },
-  ratio: { min: QRATIO_MIN, max: QRATIO_MAX, value: GAMMA_I_GHZ == null ? QI / QE : RATES.ge / RATES.gi, led: ledRatio, text: (r) => ledRatio(r).m,
+  ratio: { min: QRATIO_MIN, max: QRATIO_MAX, value: GAMMA_I_GHZ == null ? QRATIO_INIT : RATES.ge / RATES.gi, led: ledRatio, text: (r) => ledRatio(r).m,
            label: `<i>Q</i><sub>i</sub> / <i>Q</i><sub>e</sub>`, aria: "Ratio of intrinsic to external Q" },
 };
 for (const P of Object.values(PARAMS)) P.init = P.value;   // exact start values (display rounds)
@@ -1371,8 +1511,8 @@ function tutorialSteps() {
       text: () => `Drag up to add phase modulation (\u03b2).` });
   }
   const phone = mode === "portrait";
-  steps.push({ target: q, side: phone ? "left" : "below", on: ["q"], text: () => qText });
-  steps.push({ target: () => optButton, side: phone ? "left" : "below", on: ["opt"],
+  steps.push({ target: q, side: "below", on: ["q"], text: () => qText });
+  steps.push({ target: () => optButton, side: "below", on: ["opt"],
     text: () => `Find the \u0394 and \u03b2 that give the strongest beat at the chosen harmonic k, and glide there.` });
   if (phone) {
     steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],
