@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phase-to-amplitude-modulation with a ring filter</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Phase-to-amplitude-modulation with a ring filter</h1>
+    <div class="controls">
+      <button type="button" class="switch" id="fix-axes" role="switch" aria-checked="true">
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+        Fix axes at ±1
+      </button>
+      <button type="button" class="switch" id="dark-mode" role="switch" aria-checked="true">
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+        Dark mode
+      </button>
+      <div class="seg" id="harmonic-picker" role="radiogroup" aria-label="Harmonic k"></div>
+      <button type="button" class="btn icon-btn" id="show-tips" aria-label="Show slider tips" title="Show slider tips">?</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- row 1 -->
+    <div class="cell det-cell">
+      <div class="hslider" id="det-slider"></div>
+    </div>
+    <div class="cell"></div>
+    <div class="cell readouts">
+      <div class="live" id="readouts" aria-live="polite"></div>
+      <div class="params" id="params">
+        <button type="button" class="btn opt-btn" id="optimize">Maximize |<i>B</i><sub>1</sub>|</button>
+      </div>
+    </div>
+
+    <!-- row 2 -->
+    <div class="cell"><svg id="spec" viewBox="0 0 600 600" aria-label="Optical spectrum and ring transmission"></svg></div>
+    <div class="cell beta-cell">
+      <div class="vslider" id="beta-slider"></div>
+    </div>
+    <div class="cell"><svg id="phasor" viewBox="0 0 600 600" aria-label="Beatnote phasors in the complex plane"></svg></div>
+  </main>
+
+  <script src="physics.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

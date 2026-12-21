@@ -1,0 +1,1281 @@
+/*
+ * app.js — interactive phasor explorer (rendering, sliders, animation).
+ * Physics lives in physics.js (same conventions as phasor_diagrams.py).
+ * Open index.html directly in a browser; no server or build step needed.
+ */
+"use strict";
+
+// =============================================================================
+// USER PARAMETERS
+// =============================================================================
+
+// --- System ------------------------------------------------------------------
+const WAVELENGTH_NM = 730.0;
+const F_MOD_GHZ = 2.5;
+const QI = 1e6;
+const QE = 1e6;                    // Qi/Qe = 1 (critical coupling) at load
+const GAMMA_I_GHZ = null;            // field decay rate / 2pi; both set -> override QI, QE
+const GAMMA_E_GHZ = null;
+const Q_MIN = 1e4;                   // range of the scrubbable Qi display
+const Q_MAX = 1e8;
+const QRATIO_MIN = 0.01;             // range of the scrubbable Qi/Qe display
+const QRATIO_MAX = 100;
+// Scrolling over a digit steps that digit by one (with carry); over the exponent, x10.
+const Q_WHEEL_PX_PER_STEP = 28;      // trackpad: scroll distance per one-digit step
+const Q_WHEEL_IDLE_MS = 250;         // leftover scroll distance is dropped after this pause
+// Speed-dependent gain (like pointer acceleration): slow scrolling moves exactly one unit of
+// the digit per Q_WHEEL_PX_PER_STEP; faster scrolling multiplies that smoothly by
+// gain = 1 + (speed / Q_SCROLL_V0)^Q_SCROLL_POW, capped at Q_SCROLL_GAIN_MAX.
+const Q_SCROLL_V0 = 700;             // px/s at which the gain reaches 2
+const Q_SCROLL_POW = 1.5;
+const Q_SCROLL_GAIN_MAX = 25;
+const Q_SCROLL_SPEED_TAU_MS = 60;    // smoothing of the measured scroll speed
+const Q_DRAG_PX_PER_DECADE = 250;    // drag up/right to raise Q (continuous)
+const Q_FINE_FACTOR = 0.2;           // hold Shift (or Alt) while dragging for fine control
+const FLIP_MS = 260;                 // flip-card digit change: top flap falls, then bottom flap lands
+
+// --- Controls ------------------------------------------------------------------
+const SPEC_HALF_SPAN_GHZ = 24.0;     // comb x axis is +/- this; detuning slider spans the same range
+const DETUNING_INIT_GHZ = 4 * F_MOD_GHZ;   // Delta/2pi at load: ring resonance on the n = -4 line (-10 GHz)
+const DETUNING_STEP_GHZ = 0.01;
+const BETA_MIN = 0.0;
+const BETA_MAX = 6.0;
+const BETA_INIT = 0.0;
+const BETA_STEP = 0.01;
+const HARMONICS = [1, 2, 3, 4];
+const HARMONIC_INIT = 1;
+
+// --- Animation -------------------------------------------------------------------
+const SPRING_OMEGA = 20.0;           // rad/s; displayed Delta, beta follow the sliders through this spring
+const SPRING_ZETA = 0.82;            // < 1: a slight, soft overshoot
+const FADE_TAU_S = 0.12;             // arrows / comb lines fading in and out, overlap offsets
+const VIEW_TAU_S = 0.22;             // phasor-plane zoom and pan
+const VIEW_SHRINK_FRAC = 0.6;        // zoom in only when the chain is smaller than this fraction of the view
+const MORPH_DURATION_S = 0.5;        // chain morph when the harmonic changes
+const INTRO_FROM_BETA = 0.0;         // on load beta springs from here to BETA_INIT
+const OPT_GLIDE_S = 2.4;             // "Maximize |B_k|": each leg of the glide (beta first, then detuning)
+const OPT_GRID_D_STEP_GHZ = 0.1;     // optimizer coarse grid (then refined by pattern search)
+const OPT_GRID_BETA_STEP = 0.05;
+const TUTORIAL_ON = true;            // show the slider tips on a first visit
+const TUTORIAL_ONCE = true;          // remember (localStorage) that the tips were seen
+const TUTORIAL_DELAY_S = 0.5;        // tips appear this long after load
+const TUTORIAL_STAGGER_S = 0.35;     // second tip follows the first by this much
+
+// --- Phasor panel -------------------------------------------------------------------
+const HOVER_DIM_ALPHA = 0.25;        // hovering a phasor dims the other arrows and comb lines to this
+const HOVER_FADE_TAU_S = 0.11;       // time constant of the hover highlight fading in / out / across
+const HOVER_HIT_PX = 16;             // hover target width around each arrow (SVG px)
+const HOVER_BRACKET_GAP_PX = 34;     // bracket sits this far above the highest unfiltered-comb bar
+const HOVER_BRACKET_LW = 2.0;
+const HOVER_BRACKET_CORNER_PX = 5;   // rounded corners where the bracket meets the risers
+const HOVER_BRACKET_END_GAP_PX = 8;  // gap between the bracket's down-turned ends and the risers' tops
+const HOVER_RISER_LW = 1.6;          // dashed risers from the two comb lines up to the bracket
+const HOVER_RISER_DASH = "4 4";
+const HOVER_COMB_IN_S = 0.75;        // comb-plot hover marker: risers grow, then the bracket draws (total time)
+const HOVER_COMB_OUT_S = 0.35;       // ... and retracts in reverse when the mouse leaves
+const HOVER_RISE_FRAC = 0.6;         // fraction of HOVER_COMB_IN_S spent growing the risers
+const PHASOR_MIN_LEN = 0.03;         // don't draw |b_{n,k}| below this (units of P0; still summed).
+                                     // 0.03 ~ one arrowhead length on the +/-1 axes, so no bare-head stubs.
+                                     // If nothing passes, the arrowhead of the beat between the carrier and line +k is still shown.
+const PHASOR_PAD_FRAC = 0.12;
+const PHASOR_LW = 3.0;               // px in the 600-px panel
+const PHASOR_ALPHA = 1.0;
+const HEAD_LEN_PER_LW = 2.5;         // head length / stroke width (same for every arrow)
+const HEAD_WIDTH_RATIO = 0.4;        // head half-width / head length
+const PHASOR_COLOR_BY = "lower";     // "upper": line n, "lower": line n-k, "center": n - k/2
+const OVERLAP_OFFSET_PX = 4.5;       // sideways shift between overlapping arrows
+const OVERLAP_ANGLE_TOL = 0.05;
+const OVERLAP_DIST_FRAC = 0.01;
+const SHOW_RESULTANT = false;
+const RESULTANT_ALPHA = 0.45;
+const RESULTANT_LW = 3.0;
+const ZERO_TOL_REL = 1e-12;          // B_k treated as zero below this * sum|b|
+const PHASOR_XLIM = null;            // [min, max] to fix the view, or null = auto
+const PHASOR_YLIM = null;
+const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load
+const FIXED_PHASOR_HALF = 1.0;       // fixed phasor view: Re, Im in [-1, 1] (chain can never leave it)
+const FIXED_COMB_YLIM = [0, 1.1];      // fixed line-power axis
+
+// --- Spectrum panel -----------------------------------------------------------------
+const SPEC_MIN_POWER = 1e-4;         // show comb lines with |J_n|^2 above this
+const SPEC_YLIM = null;              // [min, max] for line power, or null = auto
+const T2_YLIM = [0, 1.05];
+const ARG_YLIM = [-0.35, 2 * Math.PI + 0.35];
+const BEFORE_BAR_COLOR = null;      // null = same colour as its comb line
+const BEFORE_BAR_ALPHA = 1.0;
+const BEFORE_BAR_LW = 2.5;
+const BEFORE_BAR_WIDTH_FRAC = 0.3;   // fraction of the line spacing
+const AFTER_STEM_LW = 3.0;
+const AFTER_STEM_ALPHA = 1.0;
+const AFTER_BALL_R = 4.5;
+const AFTER_BALL_FACE_ALPHA = 1.0;
+const AFTER_BALL_EDGE_ALPHA = 1.0;
+const T2_ALPHA = 0.9;
+const T2_LW = 2.0;
+const T2_DASH = "";
+const ARG_ALPHA = 0.9;
+const ARG_LW = 2.0;
+const ARG_DASH = "";                 // solid
+const RES_LINE_ALPHA = 0.55;
+const RES_LINE_LW = 1.4;
+const RES_LINE_DASH = "2 5";
+
+// --- Colour themes (the page opens in THEME_INIT; exports always use "light") ----
+const THEME_INIT = "dark";
+const THEMES = {
+  light: {
+    axes: "#000000", text: "#1d1d1f", grid: "#000000", origin: "#000000", unitCircle: "#000000",
+    t2: "#6a3d9a", arg: "#6a3d9a", resLine: "#000000", resultant: "#808080",
+    negNear: "#e0302a",   // n = -1
+    negFar: "#5c0a1e",    // outermost significant lower sideband (maroon)
+    carrier: "#2e9e44",   // n = 0
+    posNear: "#1f6fd1",   // n = +1
+    posFar: "#7a1fa2",    // outermost significant upper sideband (violet)
+  },
+  dark: {
+    axes: "#80858e", text: "#a9aeb6", grid: "#9aa0a8", origin: "#9aa0a8", unitCircle: "#9aa0a8",
+    t2: "#a487cf", arg: "#a487cf", resLine: "#b0b5bd", resultant: "#7d828b",
+    negNear: "#ff5d52", negFar: "#b2324f", carrier: "#46c46b", posNear: "#4f9dff", posFar: "#b56ced",
+  },
+};
+// The sideband colour ramps span only the sidebands with significant power: the outermost
+// order with |J_n(beta)|^2 > COLOR_SIG_POWER gets the far colour. Rescales smoothly with beta.
+const COLOR_SIG_POWER = 1e-4;        // same cut as the comb lines shown (SPEC_MIN_POWER)
+const COLOR_N_FLOOR = 1;             // never fewer than this many orders in the ramp
+const COLOR_RESCALE_TAU_S = 0.25;    // easing of the ramp when the significant range changes
+const CARRIER_HALFWIDTH = 0.25;
+
+// --- Axes / grid / z-order (SVG draw order) -------------------------------------
+const AXES_LW = 2.0;
+const TICK_LEN = 6;
+const TICK_W = 2.0;
+const FONT_PX = 15;
+const GRID_PHASOR = true;
+const GRID_SPECTRUM = false;
+const GRID_ALPHA = 0.1;
+const GRID_LW = 1.0;
+const ORIGIN_LINE_ALPHA = 0.45;
+const ORIGIN_LINE_LW = 1.0;
+const UNIT_CIRCLE_ON = true;         // |B_k| = 1: infinitely many equal-power lines, all in phase
+const UNIT_CIRCLE_ALPHA = 0.35;
+const UNIT_CIRCLE_LW = 1.2;
+const UNIT_CIRCLE_DASH = "";
+const Z_ORDER_PHASOR = ["grid", "origin", "unit", "arrows", "resultant"];   // frame always on top
+const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover", "frame"];
+
+// =============================================================================
+// GEOMETRY (SVG viewBox units) AND DERIVED CONSTANTS
+// =============================================================================
+
+const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
+SPEC.PW = SPEC.W - SPEC.L - SPEC.R;
+SPEC.COMBH = SPEC.H - SPEC.T - SPEC.B - SPEC.T2H - SPEC.ARGH - 2 * SPEC.GAP;
+SPEC.T2_TOP = SPEC.T;
+SPEC.COMB_TOP = SPEC.T2_TOP + SPEC.T2H + SPEC.GAP;
+SPEC.ARG_TOP = SPEC.COMB_TOP + SPEC.COMBH + SPEC.GAP;
+const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
+
+let RATES = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi: QI, Qe: QE,
+                              gammaIGHz: GAMMA_I_GHZ, gammaEGHz: GAMMA_E_GHZ });
+const OMEGA = 2 * Math.PI * F_MOD_GHZ;
+const N_TRUNC = Physics.truncationOrder(BETA_MAX);
+const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// =============================================================================
+// HELPERS
+// =============================================================================
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, f) => a + (b - a) * f;
+const easeInOutCubic = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const r2 = (v) => (Math.round(v * 100) / 100).toString();
+const minus = (s) => s.replace(/-/g, "\u2212");
+
+function hexToRgb(h) {
+  const v = parseInt(h.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+function mixHex(a, b, f) {
+  const A = hexToRgb(a), B = hexToRgb(b);
+  return `rgb(${A.map((x, i) => Math.round(lerp(x, B[i], f))).join(",")})`;
+}
+/** Colour for comb index x: green at 0, red -> maroon below, blue -> violet above. */
+let TH = THEMES[THEME_INIT];        // theme used by the render functions
+function lineColor(x) {
+  if (Math.abs(x) < CARRIER_HALFWIDTH) return TH.carrier;
+  const N = state.colorN;
+  const f = N <= 1 ? 0 : clamp((Math.abs(x) - 1) / (N - 1), 0, 1);
+  return x < 0 ? mixHex(TH.negNear, TH.negFar, f) : mixHex(TH.posNear, TH.posFar, f);
+}
+function niceStep(span, target = 5) {
+  const raw = span / target;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const m = raw / p;
+  return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
+}
+function fmtTick(v, step) {
+  const d = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  let s = v.toFixed(d);
+  if (/^-0(\.0*)?$/.test(s)) s = s.slice(1);
+  return minus(s);
+}
+function approach(cur, tgt, dt, tau) {
+  if (REDUCED_MOTION) return tgt;
+  return tgt + (cur - tgt) * Math.exp(-dt / tau);
+}
+
+class Spring {
+  constructor(x, target = x) { this.x = x; this.v = 0; this.target = target; }
+  step(dt) {
+    if (REDUCED_MOTION) { this.x = this.target; this.v = 0; return; }
+    const w = SPRING_OMEGA, z = SPRING_ZETA;
+    const a = w * w * (this.target - this.x) - 2 * z * w * this.v;
+    this.v += a * dt;
+    this.x += this.v * dt;
+  }
+  busy(tol) { return Math.abs(this.target - this.x) > tol || Math.abs(this.v) > 5 * tol; }
+}
+
+// =============================================================================
+// STATE AND PER-FRAME UPDATE
+// =============================================================================
+
+const state = {
+  D: new Spring(DETUNING_INIT_GHZ),
+  beta: new Spring(INTRO_FROM_BETA, BETA_INIT),
+  k: HARMONIC_INIT,
+  morph: null,              // { snap: Map(n -> [x, y]), t }
+  alpha: new Map(),         // phasor n -> opacity factor
+  combAlpha: new Map(),     // comb line n -> opacity factor
+  offsets: new Map(),       // phasor n -> [dx, dy] px
+  view: null,               // { cx, cy, half, goal }
+  ymax: null,
+  colorN: null,             // outermost significant sideband order (eased), sets the colour ramp
+  hoverN: null,             // phasor n under the mouse (highlights its comb-line pair)
+  hl: new Map(),            // phasor n -> highlight weight 0..1 (eased toward the hovered one)
+  hlc: new Map(),           // phasor n -> comb-marker progress 0..1 (linear in time; slower, staged)
+  fixed: FIXED_LIMITS_INIT, // fixed axis limits (toggle)
+  viewFixed: null,          // mode the view goal was last set in
+  lastVerts: new Map(),     // phasor n -> displayed end vertex (data)
+  scene: null,
+};
+
+function computeModel(Dghz, beta, k) {
+  const cb = Physics.comb(beta, 2 * Math.PI * Dghz, OMEGA, RATES.gi, RATES.ge, N_TRUNC);
+  const pairs = Physics.beatnotes(cb, k);
+  let bmax = 0, sumAbs = 0, Bre = 0, Bim = 0;
+  for (const { b } of pairs) {
+    const a = Math.hypot(b[0], b[1]);
+    bmax = Math.max(bmax, a); sumAbs += a; Bre += b[0]; Bim += b[1];
+  }
+  const B0 = Physics.harmonic(cb, 0)[0];
+  return { cb, pairs, bmax, sumAbs, B: [Bre, Bim], B0, D: Dghz, beta, k };
+}
+
+function segmentsOverlap(a0, a1, b0, b1, distTol) {
+  const ax = a1[0] - a0[0], ay = a1[1] - a0[1], La = Math.hypot(ax, ay);
+  const bx = b1[0] - b0[0], by = b1[1] - b0[1], Lb = Math.hypot(bx, by);
+  if (La === 0 || Lb === 0) return false;
+  const ux = ax / La, uy = ay / La;
+  if (Math.abs(ux * (by / Lb) - uy * (bx / Lb)) > OVERLAP_ANGLE_TOL) return false;
+  const rel = [b0, b1].map((p) => {
+    const dx = p[0] - a0[0], dy = p[1] - a0[1];
+    return [dx * ux + dy * uy, -dx * uy + dy * ux];
+  });
+  if (Math.max(Math.abs(rel[0][1]), Math.abs(rel[1][1])) > distTol) return false;
+  const s0 = Math.min(rel[0][0], rel[1][0]), s1 = Math.max(rel[0][0], rel[1][0]);
+  return Math.min(s1, La) - Math.max(s0, 0) > distTol;
+}
+
+function update(dt) {
+  state.D.step(dt);
+  state.beta.step(dt);
+  let busy = state.D.busy(1e-4) || state.beta.busy(1e-5);
+
+  const beta = clamp(state.beta.x, BETA_MIN, BETA_MAX);
+  const m = computeModel(state.D.x, beta, state.k);
+
+  // --- colour ramp range: outermost order with significant unfiltered power ---
+  let nSig = COLOR_N_FLOOR;
+  for (let i = 0; i < m.cb.n.length; i++) {
+    if (m.cb.J[i] ** 2 > COLOR_SIG_POWER) nSig = Math.max(nSig, Math.abs(m.cb.n[i]));
+  }
+  state.colorN = state.colorN == null ? nSig : approach(state.colorN, nSig, dt, COLOR_RESCALE_TAU_S);
+  if (Math.abs(state.colorN - nSig) > 1e-3) busy = true;
+
+  // --- phasor chain (data coordinates), with harmonic-change morph ---
+  let e = 1, snap = null;
+  if (state.morph) {
+    state.morph.t += dt;
+    const p = REDUCED_MOTION ? 1 : clamp(state.morph.t / MORPH_DURATION_S, 0, 1);
+    e = easeInOutCubic(p);
+    snap = state.morph.snap;
+    if (p >= 1) state.morph = null; else busy = true;
+  }
+  const verts = new Map();
+  let x = 0, y = 0;
+  for (const { n, b } of m.pairs) {
+    x += b[0]; y += b[1];
+    const s = snap && snap.get(n);
+    verts.set(n, s ? [lerp(s[0], x, e), lerp(s[1], y, e)] : [x, y]);
+  }
+  state.lastVerts = verts;
+
+  // --- arrow opacity (fade in / out across the skip threshold) ---
+  const arrows = [];
+  let prev = [0, 0];
+  const anyVisible = m.pairs.some(({ b }) => Math.hypot(b[0], b[1]) >= PHASOR_MIN_LEN);
+  for (const { n, b } of m.pairs) {
+    const len = Math.hypot(b[0], b[1]);
+    const headOnly = !anyVisible && n === m.k;      // nothing visible: keep the (carrier, +k) beatnote's arrowhead
+    const tgt = len >= PHASOR_MIN_LEN || headOnly ? 1 : 0;
+    const cur = state.alpha.has(n) ? state.alpha.get(n) : (state.morph ? 0 : tgt);
+    const a = approach(cur, tgt, dt, FADE_TAU_S);
+    if (Math.abs(a - tgt) > 1e-3) busy = true;
+    state.alpha.set(n, a);
+    const p1 = verts.get(n);
+    if (a > 0.004) {
+      const key = PHASOR_COLOR_BY === "lower" ? n - m.k : PHASOR_COLOR_BY === "center" ? n - m.k / 2 : n;
+      const arrow = { n, p0: prev, p1, ckey: key, alpha: a * PHASOR_ALPHA };
+      if (headOnly) arrow.headDir = len > 0 ? [b[0] / len, b[1] / len] : [1, 0];
+      arrows.push(arrow);
+    }
+    prev = p1;
+  }
+  const Bp = [x, y];
+
+  // --- view: follow the chain, zoom out at once, zoom in only when well inside ---
+  let xmin = 0, xmax = 0, ymin = 0, ymax = 0;
+  for (const a of arrows) {
+    if (a.alpha < 0.02) continue;
+    for (const p of [a.p0, a.p1]) {
+      xmin = Math.min(xmin, p[0]); xmax = Math.max(xmax, p[0]);
+      ymin = Math.min(ymin, p[1]); ymax = Math.max(ymax, p[1]);
+    }
+  }
+  if (SHOW_RESULTANT) { xmin = Math.min(xmin, Bp[0]); xmax = Math.max(xmax, Bp[0]);
+                        ymin = Math.min(ymin, Bp[1]); ymax = Math.max(ymax, Bp[1]); }
+  const halfT = Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * (1 + 2 * PHASOR_PAD_FRAC), 1e-6);
+  const cxT = (xmin + xmax) / 2, cyT = (ymin + ymax) / 2;
+  // fixed mode: centre on the origin, half-width FIXED_PHASOR_HALF
+  const cxG = state.fixed ? 0 : cxT, cyG = state.fixed ? 0 : cyT;
+  const halfG = state.fixed ? FIXED_PHASOR_HALF : halfT;
+  if (!state.view) state.view = { cx: cxG, cy: cyG, half: halfG, goal: halfG };
+  const v = state.view;
+  if (state.viewFixed !== state.fixed) { v.goal = halfG; state.viewFixed = state.fixed; }
+  else if (state.fixed) v.goal = halfG;
+  else if (halfT > v.goal || halfT < VIEW_SHRINK_FRAC * v.goal) v.goal = halfT;
+  v.half = approach(v.half, v.goal, dt, VIEW_TAU_S);
+  v.cx = approach(v.cx, cxG, dt, VIEW_TAU_S);
+  v.cy = approach(v.cy, cyG, dt, VIEW_TAU_S);
+  const vt = 1e-3 * v.half;
+  if (Math.abs(v.half - v.goal) > vt || Math.abs(v.cx - cxG) > vt || Math.abs(v.cy - cyG) > vt) busy = true;
+  const view = currentView(v);
+
+  // --- overlap offsets (px), smoothed ---
+  const toPx = (p) => [PH.L + (p[0] - view.x0) * view.scale, PH.T + (view.y1 - p[1]) * view.scale];
+  const placed = [];
+  for (const a of arrows) {
+    const q0 = toPx(a.p0), q1 = toPx(a.p1);
+    const used = new Set(placed.filter((pl) => segmentsOverlap(pl.q0, pl.q1, q0, q1, OVERLAP_DIST_FRAC * PH.S))
+                               .map((pl) => pl.slot));
+    let slot = 0;
+    while (used.has(slot)) slot++;
+    placed.push({ q0, q1, slot });
+    let tgt = [0, 0];
+    const L = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
+    if (slot > 0 && L > 0) {
+      let ux = (q1[0] - q0[0]) / L, uy = (q1[1] - q0[1]) / L;
+      if (ux < -1e-12 || (Math.abs(ux) <= 1e-12 && uy < 0)) { ux = -ux; uy = -uy; }
+      const mlt = Math.ceil(slot / 2) * (slot % 2 ? 1 : -1);
+      tgt = [-uy * mlt * OVERLAP_OFFSET_PX, ux * mlt * OVERLAP_OFFSET_PX];
+    }
+    const cur = state.offsets.get(a.n) || tgt;
+    const off = [approach(cur[0], tgt[0], dt, FADE_TAU_S), approach(cur[1], tgt[1], dt, FADE_TAU_S)];
+    if (Math.abs(off[0] - tgt[0]) + Math.abs(off[1] - tgt[1]) > 0.05) busy = true;
+    state.offsets.set(a.n, off);
+    a.off = off;
+  }
+
+  // --- comb lines ---
+  const lines = [];
+  let J2max = 0;
+  for (let i = 0; i < m.cb.n.length; i++) {
+    const n = m.cb.n[i], f = n * F_MOD_GHZ;
+    if (Math.abs(f) > SPEC_HALF_SPAN_GHZ + 1e-9) continue;
+    const J2 = m.cb.J[i] ** 2, c = m.cb.c[i], c2 = c[0] * c[0] + c[1] * c[1];
+    const tgt = J2 > SPEC_MIN_POWER ? 1 : 0;
+    const cur = state.combAlpha.has(n) ? state.combAlpha.get(n) : tgt;
+    const a = approach(cur, tgt, dt, FADE_TAU_S);
+    if (Math.abs(a - tgt) > 1e-3) busy = true;
+    state.combAlpha.set(n, a);
+    J2max = Math.max(J2max, J2);
+    if (a > 0.004) lines.push({ n, f, J2, c2, alpha: a });
+  }
+  const yTgt = state.fixed ? FIXED_COMB_YLIM[1] : Math.max(0.1, Math.ceil((J2max * 1.12) / 0.05) * 0.05);
+  state.ymax = state.ymax == null ? yTgt : approach(state.ymax, yTgt, dt, VIEW_TAU_S);
+  if (Math.abs(state.ymax - yTgt) > 1e-4) busy = true;
+
+  state.scene = {
+    spec: { D: m.D, lines, ymax: SPEC_YLIM ? SPEC_YLIM[1] : state.ymax,
+            ymin: SPEC_YLIM ? SPEC_YLIM[0] : state.fixed ? FIXED_COMB_YLIM[0] : 0 },
+    ph: { view, arrows, Bp, showResultant: SHOW_RESULTANT && m.sumAbs > 0 &&
+          Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k },
+    model: m,
+  };
+  // --- hover highlight weights (ease in / out / cross-fade between arrows) ---
+  if (state.hoverN != null && !state.hl.has(state.hoverN)) state.hl.set(state.hoverN, 0);
+  for (const [n, w] of state.hl) {
+    const t = n === state.hoverN ? 1 : 0;
+    const w2 = approach(w, t, dt, HOVER_FADE_TAU_S);
+    if (t === 0 && w2 < 2e-3) { state.hl.delete(n); continue; }
+    if (Math.abs(w2 - t) > 2e-3) busy = true;
+    state.hl.set(n, w2);
+  }
+
+  // comb-plot marker progress: linear in time so the stages (risers, then bracket) read clearly
+  if (state.hoverN != null && !state.hlc.has(state.hoverN)) state.hlc.set(state.hoverN, 0);
+  for (const [n, p] of state.hlc) {
+    const on = n === state.hoverN;
+    const p2 = REDUCED_MOTION ? (on ? 1 : 0)
+      : clamp(p + (on ? dt / HOVER_COMB_IN_S : -dt / HOVER_COMB_OUT_S), 0, 1);
+    if (!on && p2 <= 0) { state.hlc.delete(n); continue; }
+    if (on ? p2 < 1 : true) busy = true;
+    state.hlc.set(n, p2);
+  }
+
+  return busy;
+}
+
+function currentView(v) {
+  let x0 = v.cx - v.half, x1 = v.cx + v.half, y0 = v.cy - v.half, y1 = v.cy + v.half;
+  if (PHASOR_XLIM) [x0, x1] = PHASOR_XLIM;
+  if (PHASOR_YLIM) [y0, y1] = PHASOR_YLIM;
+  const scale = Math.min(PH.S / (x1 - x0), PH.S / (y1 - y0));
+  return { x0, x1, y0, y1, scale };
+}
+
+// =============================================================================
+// RENDERING (SVG strings; pub = no axis labels and no tick labels)
+// =============================================================================
+
+function axesFrame(x, y, w, h) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${TH.axes}" stroke-width="${AXES_LW}"/>`;
+}
+function tickLine(x1, y1, x2, y2) {
+  return `<line x1="${r2(x1)}" y1="${r2(y1)}" x2="${r2(x2)}" y2="${r2(y2)}" stroke="${TH.axes}" stroke-width="${TICK_W}" stroke-linecap="round"/>`;
+}
+function text(x, y, s, anchor = "middle", extra = "") {
+  return `<text x="${r2(x)}" y="${r2(y)}" text-anchor="${anchor}" font-size="${FONT_PX}" fill="${TH.text}" ${extra}>${s}</text>`;
+}
+function vLabel(x, y, s) {
+  return `<text transform="translate(${r2(x)},${r2(y)}) rotate(-90)" text-anchor="middle" font-size="${FONT_PX}" fill="${TH.text}">${s}</text>`;
+}
+// rotated label over two lines (first line further from the axis)
+function vLabel2(x, y, l1, l2, lead = 18) {
+  return vLabel(x - lead / 2, y, l1) + vLabel(x + lead / 2, y, l2);
+}
+// subscript s, then return to the baseline for the text `after`
+const SUB = (s, after) => `<tspan font-size="${FONT_PX * 0.72}" dy="4">${s}</tspan><tspan dy="-4">${after}</tspan>`;
+const SUP = (s) => `<tspan font-size="${FONT_PX * 0.72}" dy="-6">${s}</tspan>`;
+
+function renderSpectrum(sc, pub, id, hv = null) {
+  const g = SPEC, X = SPEC_HALF_SPAN_GHZ;
+  const xs = (f) => g.L + ((f + X) / (2 * X)) * g.PW;
+  const layers = { grid: "", resonance: "", curves: "", stems: "", bars: "", hover: "", frame: "" };
+  const axesList = [
+    { name: "t2", top: g.T2_TOP, h: g.T2H, ylim: T2_YLIM },
+    { name: "comb", top: g.COMB_TOP, h: g.COMBH, ylim: [sc.ymin, sc.ymax] },
+    { name: "arg", top: g.ARG_TOP, h: g.ARGH, ylim: ARG_YLIM },
+  ];
+  const ys = (ax, v) => ax.top + (1 - (v - ax.ylim[0]) / (ax.ylim[1] - ax.ylim[0])) * ax.h;
+  let defs = "";
+  for (const ax of axesList) {
+    const pad = ax.name === "comb" ? AFTER_BALL_R + 2 : 0;   // a line at the top limit keeps its whole ball
+    defs += `<clipPath id="${id}-clip-${ax.name}"><rect x="${g.L}" y="${ax.top - pad}" width="${g.PW}" height="${ax.h + pad}"/></clipPath>`;
+  }
+
+  // ring transmission curves (from the displayed detuning)
+  const NPTS = 500;
+  let dT2 = "", dArg = "";
+  for (let i = 0; i < NPTS; i++) {
+    const f = -X + (2 * X * i) / (NPTS - 1);
+    const delta = 2 * Math.PI * (sc.D + f);
+    const t = Physics.transmission(delta, RATES.gi, RATES.ge);
+    const ph = Physics.transmissionPhase(delta, RATES.gi, RATES.ge);
+    dT2 += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(axesList[0], t[0] * t[0] + t[1] * t[1]))}`;
+    dArg += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(axesList[2], ph))}`;
+  }
+  layers.curves +=
+    `<path d="${dT2}" fill="none" stroke="${TH.t2}" stroke-opacity="${T2_ALPHA}" stroke-width="${T2_LW}" stroke-dasharray="${T2_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-t2)"/>` +
+    `<path d="${dArg}" fill="none" stroke="${TH.arg}" stroke-opacity="${ARG_ALPHA}" stroke-width="${ARG_LW}" stroke-dasharray="${ARG_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-arg)"/>`;
+
+  // resonance marker in the comb axes
+  const comb = axesList[1];
+  const fr = -sc.D;
+  if (Math.abs(fr) <= X) {
+    layers.resonance += `<line x1="${r2(xs(fr))}" y1="${comb.top}" x2="${r2(xs(fr))}" y2="${comb.top + comb.h}" stroke="${TH.resLine}" stroke-opacity="${r2(RES_LINE_ALPHA * (hv && !pub ? 1 - hv.g : 1))}" stroke-width="${RES_LINE_LW}" stroke-dasharray="${RES_LINE_DASH}" stroke-linecap="round"/>`;
+  }
+
+  // comb: filtered ball-and-stick, plus a bar at the pre-ring power
+  const base = ys(comb, comb.ylim[0]);
+  const halfBar = 0.5 * BEFORE_BAR_WIDTH_FRAC * F_MOD_GHZ;
+  for (const ln of sc.lines) {
+    const color = lineColor(ln.n);
+    const x = xs(ln.f), yc = ys(comb, ln.c2), yJ = ys(comb, ln.J2);
+    const dim = hv ? hv.lineFac(ln.n) : 1;
+    layers.stems +=
+      `<g opacity="${r2(ln.alpha * dim)}" clip-path="url(#${id}-clip-comb)">` +
+      `<line x1="${r2(x)}" y1="${r2(base)}" x2="${r2(x)}" y2="${r2(yc)}" stroke="${color}" stroke-opacity="${AFTER_STEM_ALPHA}" stroke-width="${AFTER_STEM_LW}" stroke-linecap="round"/>` +
+      `<circle cx="${r2(x)}" cy="${r2(yc)}" r="${AFTER_BALL_R}" fill="${color}" fill-opacity="${AFTER_BALL_FACE_ALPHA}" stroke="${color}" stroke-opacity="${AFTER_BALL_EDGE_ALPHA}"/></g>`;
+    layers.bars +=
+      `<line x1="${r2(xs(ln.f - halfBar))}" y1="${r2(yJ)}" x2="${r2(xs(ln.f + halfBar))}" y2="${r2(yJ)}" stroke="${BEFORE_BAR_COLOR || color}" stroke-opacity="${r2(BEFORE_BAR_ALPHA * ln.alpha * (hv ? 1 - hv.g : 1))}" stroke-width="${BEFORE_BAR_LW}" stroke-linecap="round" clip-path="url(#${id}-clip-comb)"/>`;
+  }
+
+  // hovered beatnote(s): dashed risers grow up out of the two comb lines to just above the
+  // highest unfiltered-comb bar, then a bracket draws outward from the middle to join them
+  if (hv && !pub) {
+    const topBar = sc.lines.reduce((mx, ln) => (ln.alpha > 0.05 ? Math.max(mx, ln.J2) : mx), 0);
+    const level = Math.max(comb.top + 4, ys(comb, topBar) - HOVER_BRACKET_GAP_PX);
+    for (const h of hv.combList) {
+      const rise = easeInOutCubic(clamp(h.p / HOVER_RISE_FRAC, 0, 1));
+      const draw = easeInOutCubic(clamp((h.p - HOVER_RISE_FRAC) / (1 - HOVER_RISE_FRAC), 0, 1));
+      const xl = xs(h.m * F_MOD_GHZ), xr = xs(h.n * F_MOD_GHZ);      // lower (red) and upper line
+      const r = Math.min(HOVER_BRACKET_CORNER_PX, Math.abs(xr - xl) / 4);
+      const riserTop = level + r + HOVER_BRACKET_END_GAP_PX;          // just below the bracket's ends
+      let g2 = "";
+      for (const [x, pw, j] of [[xl, h.pm, h.m], [xr, h.pn, h.n]]) {
+        const y0 = ys(comb, pw) - AFTER_BALL_R - 3;
+        const y1 = y0 + (Math.min(riserTop, y0) - y0) * rise;
+        if (y0 - y1 > 0.5) {
+          g2 += `<line x1="${r2(x)}" y1="${r2(y0)}" x2="${r2(x)}" y2="${r2(y1)}" stroke="${lineColor(j)}" ` +
+                `stroke-width="${HOVER_RISER_LW}" stroke-dasharray="${HOVER_RISER_DASH}" stroke-linecap="round"/>`;
+        }
+      }
+      if (draw > 0.001) {
+        // two halves drawn from the centre outward, each ending in a rounded corner turning down
+        const cx = (xl + xr) / 2;
+        const half = (xe, sgn) =>
+          `<path d="M${r2(cx)},${r2(level)} L${r2(xe - sgn * r)},${r2(level)} Q${r2(xe)},${r2(level)} ${r2(xe)},${r2(level + r)}" ` +
+          `pathLength="1" stroke-dasharray="${r2(draw)} 1" fill="none" stroke="${h.color}" ` +
+          `stroke-width="${HOVER_BRACKET_LW}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        g2 += half(xl, -1) + half(xr, 1);
+      }
+      layers.hover += `<g opacity="${r2(Math.min(1, h.p / 0.08))}" clip-path="url(#${id}-clip-comb)">${g2}</g>`;
+    }
+  }
+
+  // axes, ticks, labels
+  const xticks = [];
+  for (let f = Math.ceil(-X / 5) * 5; f <= X + 1e-9; f += 5) xticks.push(f);
+  for (const ax of axesList) {
+    layers.frame += axesFrame(g.L, ax.top, g.PW, ax.h);
+    for (const f of xticks) {
+      layers.frame += tickLine(xs(f), ax.top + ax.h, xs(f), ax.top + ax.h - TICK_LEN);
+      if (GRID_SPECTRUM) layers.grid += `<line x1="${r2(xs(f))}" y1="${ax.top}" x2="${r2(xs(f))}" y2="${ax.top + ax.h}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
+    }
+    let yt;
+    if (ax.name === "t2") yt = [[0, "0"], [0.5, "0.5"], [1, "1"]];
+    else if (ax.name === "arg") yt = [[0, "0"], [Math.PI, "\u03c0"], [2 * Math.PI, "2\u03c0"]];
+    else {
+      const st = niceStep(ax.ylim[1] - ax.ylim[0], 4);
+      yt = [];
+      for (let v = Math.ceil(ax.ylim[0] / st) * st; v <= ax.ylim[1] + 1e-12; v += st) yt.push([v, fmtTick(v, st)]);
+    }
+    for (const [v, lab] of yt) {
+      const yy = ys(ax, v);
+      layers.frame += tickLine(g.L, yy, g.L + TICK_LEN, yy);
+      if (GRID_SPECTRUM) layers.grid += `<line x1="${g.L}" y1="${r2(yy)}" x2="${g.L + g.PW}" y2="${r2(yy)}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
+      // a comb label on the top edge would collide with the |t|^2 axis's "0" just above
+      const onTopEdge = ax.name === "comb" && yy - ax.top < 8;
+      if (!pub && !onTopEdge) layers.frame += text(g.L - 9, yy + 5, lab, "end");
+    }
+  }
+  if (!pub) {
+    const argAx = axesList[2];
+    for (const f of xticks) layers.frame += text(xs(f), argAx.top + argAx.h + 21, fmtTick(f, 5));
+    layers.frame += text(g.L + g.PW / 2, g.H - 12, "Detuning from carrier");
+    layers.frame += vLabel2(24, g.T2_TOP + g.T2H / 2, "Power", "transmission");
+    layers.frame += vLabel(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power");
+    layers.frame += vLabel2(24, g.ARG_TOP + g.ARGH / 2, "Phase", "transmission");
+  }
+  return `<defs>${defs}</defs>` + Z_ORDER_SPECTRUM.map((k) => layers[k]).join("");
+}
+
+function arrowPolygon(q0, q1, lw) {
+  const L = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
+  if (L === 0) return "";
+  const ux = (q1[0] - q0[0]) / L, uy = (q1[1] - q0[1]) / L, vx = -uy, vy = ux;
+  const w = lw / 2, h = HEAD_LEN_PER_LW * lw, hw = HEAD_WIDTH_RATIO * h;
+  const bx = q1[0] - h * ux, by = q1[1] - h * uy;
+  let pts;
+  if (L > h) {
+    pts = [[bx + w * vx, by + w * vy], [bx + hw * vx, by + hw * vy], q1,
+           [bx - hw * vx, by - hw * vy], [bx - w * vx, by - w * vy]];
+    for (let i = 11; i >= 0; i--) {            // round tail cap
+      const th = Math.PI / 2 + (Math.PI * i) / 11;
+      pts.push([q0[0] + w * (Math.cos(th) * ux + Math.sin(th) * vx),
+                q0[1] + w * (Math.cos(th) * uy + Math.sin(th) * vy)]);
+    }
+  } else {
+    pts = [[bx + hw * vx, by + hw * vy], q1, [bx - hw * vx, by - hw * vy]];
+  }
+  return pts.map((p) => `${r2(p[0])},${r2(p[1])}`).join(" ");
+}
+
+function renderPhasor(sc, pub, id, hv = null) {
+  const { view } = sc;
+  const X = (x) => PH.L + (x - view.x0) * view.scale;
+  const Y = (y) => PH.T + (view.y1 - y) * view.scale;
+  const layers = { grid: "", origin: "", unit: "", arrows: "", resultant: "", frame: "" };
+  const x1px = PH.L + PH.S, y1px = PH.T + PH.S;
+  const defs = `<clipPath id="${id}-clip-ph"><rect x="${PH.L}" y="${PH.T}" width="${PH.S}" height="${PH.S}"/></clipPath>`;
+
+  const step = niceStep(Math.max(view.x1 - view.x0, view.y1 - view.y0), 5);
+  for (let v = Math.ceil(view.x0 / step) * step; v <= view.x1 + 1e-12 * step; v += step) {
+    const xx = X(v);
+    if (xx < PH.L - 0.5 || xx > x1px + 0.5) continue;
+    if (GRID_PHASOR) layers.grid += `<line x1="${r2(xx)}" y1="${PH.T}" x2="${r2(xx)}" y2="${y1px}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
+    layers.frame += tickLine(xx, y1px, xx, y1px - TICK_LEN);
+    if (!pub) layers.frame += text(xx, y1px + 21, fmtTick(v, step));
+  }
+  for (let v = Math.ceil(view.y0 / step) * step; v <= view.y1 + 1e-12 * step; v += step) {
+    const yy = Y(v);
+    if (yy < PH.T - 0.5 || yy > y1px + 0.5) continue;
+    if (GRID_PHASOR) layers.grid += `<line x1="${PH.L}" y1="${r2(yy)}" x2="${x1px}" y2="${r2(yy)}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
+    layers.frame += tickLine(PH.L, yy, PH.L + TICK_LEN, yy);
+    // skip the label on the bottom edge: it would collide with the first x label in the corner
+    if (!pub && yy < y1px - 4) layers.frame += text(PH.L - 9, yy + 5, fmtTick(v, step), "end");
+  }
+  const ox = X(0), oy = Y(0);
+  if (ox >= PH.L && ox <= x1px) layers.origin += `<line x1="${r2(ox)}" y1="${PH.T}" x2="${r2(ox)}" y2="${y1px}" stroke="${TH.origin}" stroke-opacity="${ORIGIN_LINE_ALPHA}" stroke-width="${ORIGIN_LINE_LW}"/>`;
+  if (oy >= PH.T && oy <= y1px) layers.origin += `<line x1="${PH.L}" y1="${r2(oy)}" x2="${x1px}" y2="${r2(oy)}" stroke="${TH.origin}" stroke-opacity="${ORIGIN_LINE_ALPHA}" stroke-width="${ORIGIN_LINE_LW}"/>`;
+
+  if (UNIT_CIRCLE_ON) {
+    layers.unit += `<circle cx="${r2(X(0))}" cy="${r2(Y(0))}" r="${r2(view.scale)}" fill="none" stroke="${TH.unitCircle}" stroke-opacity="${UNIT_CIRCLE_ALPHA}" stroke-width="${UNIT_CIRCLE_LW}" stroke-dasharray="${UNIT_CIRCLE_DASH}"/>`;
+  }
+  let hits = "";
+  for (const a of sc.arrows) {
+    const q0 = [X(a.p0[0]) + a.off[0], Y(a.p0[1]) + a.off[1]];
+    const q1 = [X(a.p1[0]) + a.off[0], Y(a.p1[1]) + a.off[1]];
+    const h = HEAD_LEN_PER_LW * PHASOR_LW;          // head-only arrow: a bare head ending at p1
+    const pts = a.headDir
+      ? arrowPolygon([q1[0] - h * a.headDir[0], q1[1] + h * a.headDir[1]], q1, PHASOR_LW)
+      : arrowPolygon(q0, q1, PHASOR_LW);
+    const dim = hv ? hv.arrowFac(a.n) : 1;
+    if (pts) layers.arrows += `<polygon points="${pts}" fill="${lineColor(a.ckey)}" fill-opacity="${r2(a.alpha * dim)}"/>`;
+    if (!pub) {
+      hits += a.headDir || Math.hypot(q1[0] - q0[0], q1[1] - q0[1]) < 2
+        ? `<circle data-n="${a.n}" cx="${r2(q1[0])}" cy="${r2(q1[1])}" r="${HOVER_HIT_PX / 2 + 2}" fill="transparent"/>`
+        : `<line data-n="${a.n}" x1="${r2(q0[0])}" y1="${r2(q0[1])}" x2="${r2(q1[0])}" y2="${r2(q1[1])}" ` +
+          `stroke="transparent" stroke-width="${HOVER_HIT_PX}" stroke-linecap="round"/>`;
+    }
+  }
+  if (sc.showResultant) {
+    const pts = arrowPolygon([X(0), Y(0)], [X(sc.Bp[0]), Y(sc.Bp[1])], RESULTANT_LW);
+    if (pts) layers.resultant += `<polygon points="${pts}" fill="${TH.resultant}" fill-opacity="${RESULTANT_ALPHA}"/>`;
+  }
+
+  layers.frame += axesFrame(PH.L, PH.T, PH.S, PH.S);
+  if (!pub) {
+    const lab = `<tspan font-style="italic">B</tspan>${SUB(sc.k, "")}`;
+    layers.frame += text(PH.L + PH.S / 2, PH.H - 12, `Re ${lab}`);
+    layers.frame += vLabel(20, PH.T + PH.S / 2, `Im ${lab}`);
+  }
+  return `<defs>${defs}</defs>` +
+    `<g clip-path="url(#${id}-clip-ph)">${Z_ORDER_PHASOR.map((k) => layers[k]).join("")}</g>` +
+    layers.frame + (hits ? `<g class="hits">${hits}</g>` : "");
+}
+
+// =============================================================================
+// DOM: SLIDERS, HARMONIC PICKER, READOUTS, EXPORT
+// =============================================================================
+
+const svgSpec = document.getElementById("spec");
+const svgPh = document.getElementById("phasor");
+const readoutsEl = document.getElementById("readouts");
+
+function createSlider(root, o) {
+  // o: { vertical, min, max, step, value, toPos, fromPos, label, format, ariaLabel, onChange }
+  root.innerHTML = `<div class="track"></div><div class="hit"></div>
+    <div class="bubble"></div><div class="slider-label">${o.label}</div>
+    <div class="thumb" role="slider" tabindex="0"></div>`;
+  const track = root.querySelector(".track"), thumb = root.querySelector(".thumb");
+  const bubble = root.querySelector(".bubble");
+  thumb.setAttribute("aria-label", o.ariaLabel);
+  thumb.setAttribute("aria-orientation", o.vertical ? "vertical" : "horizontal");
+  thumb.setAttribute("aria-valuemin", o.min);
+  thumb.setAttribute("aria-valuemax", o.max);
+  let value = o.value;
+
+  const quant = (v) => clamp(Math.round(v / o.step) * o.step, o.min, o.max);
+  function draw() {
+    const p = o.toPos(value);
+    if (o.vertical) { thumb.style.top = `${(1 - p) * 100}%`; bubble.style.top = `${(1 - p) * 100}%`; }
+    else { thumb.style.left = `${p * 100}%`; bubble.style.left = `${p * 100}%`; }
+    bubble.innerHTML = o.format(value);
+    thumb.setAttribute("aria-valuenow", value.toFixed(2));
+    thumb.setAttribute("aria-valuetext", bubble.textContent);
+  }
+  function set(v) {
+    const q = quant(v);
+    if (q === value) return;
+    value = q; draw(); o.onChange(value);
+  }
+  function posFromEvent(ev) {
+    const r = track.getBoundingClientRect();
+    return o.vertical ? clamp(1 - (ev.clientY - r.top) / r.height, 0, 1)
+                      : clamp((ev.clientX - r.left) / r.width, 0, 1);
+  }
+  let dragging = false;
+  root.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    if (o.onInput) o.onInput();
+    dragging = true; root.setPointerCapture(ev.pointerId);
+    thumb.classList.add("dragging"); thumb.focus({ preventScroll: true });
+    set(o.fromPos(posFromEvent(ev))); ev.preventDefault();
+  });
+  root.addEventListener("pointermove", (ev) => { if (dragging) set(o.fromPos(posFromEvent(ev))); });
+  const end = () => { dragging = false; thumb.classList.remove("dragging"); };
+  root.addEventListener("pointerup", end);
+  root.addEventListener("pointercancel", end);
+  thumb.addEventListener("keydown", (ev) => {
+    const dp = (o.step / (o.max - o.min)) * (ev.shiftKey ? 10 : 1);
+    let p = o.toPos(value);
+    if (ev.key === "ArrowRight" || ev.key === "ArrowUp") p += dp;
+    else if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") p -= dp;
+    else if (ev.key === "PageUp") p += 10 * dp;
+    else if (ev.key === "PageDown") p -= 10 * dp;
+    else if (ev.key === "Home") p = 0;
+    else if (ev.key === "End") p = 1;
+    else return;
+    ev.preventDefault();
+    if (o.onInput) o.onInput();
+    set(o.fromPos(clamp(p, 0, 1)));
+  });
+  draw();
+  return { set, get: () => value, thumb };
+}
+
+function placeSliders() {
+  // detuning track spans exactly the comb x axis; beta track spans the spectrum stack
+  const det = document.getElementById("det-slider");
+  det.style.left = `${(SPEC.L / SPEC.W) * 100}%`;
+  det.style.right = `${(SPEC.R / SPEC.W) * 100}%`;
+  det.style.top = "0"; det.style.bottom = "0";
+  const beta = document.getElementById("beta-slider");
+  beta.style.left = "0"; beta.style.right = "0";
+  beta.style.top = `${(SPEC.T / SPEC.H) * 100}%`;
+  beta.style.bottom = `${(SPEC.B / SPEC.H) * 100}%`;
+}
+
+const signed = (v, d = 2) => minus((v >= 0 ? "+" : "") + v.toFixed(d));
+
+const detSlider = createSlider(document.getElementById("det-slider"), {
+  vertical: false,
+  min: -SPEC_HALF_SPAN_GHZ, max: SPEC_HALF_SPAN_GHZ, step: DETUNING_STEP_GHZ, value: DETUNING_INIT_GHZ,
+  // the thumb sits over the resonance, which is at offset -Delta from the laser
+  toPos: (D) => (-D + SPEC_HALF_SPAN_GHZ) / (2 * SPEC_HALF_SPAN_GHZ),
+  fromPos: (p) => -(-SPEC_HALF_SPAN_GHZ + 2 * SPEC_HALF_SPAN_GHZ * p),
+  label: "\u0394/2\u03c0",
+  format: (D) => `\u0394/2\u03c0 = <span class="pval">${signed(D)}</span> GHz`,
+  ariaLabel: "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)",
+  onChange: (D) => { state.D.target = D; wake(); },
+  onInput: () => { stopGlide(); dismissTutorial(); },
+});
+const betaSlider = createSlider(document.getElementById("beta-slider"), {
+  vertical: true,
+  min: BETA_MIN, max: BETA_MAX, step: BETA_STEP, value: BETA_INIT,
+  toPos: (b) => (b - BETA_MIN) / (BETA_MAX - BETA_MIN),
+  fromPos: (p) => BETA_MIN + p * (BETA_MAX - BETA_MIN),
+  label: "\u03b2",
+  format: (b) => `<span class="pval">${b.toFixed(2)}</span>`,
+  ariaLabel: "Modulation depth beta, radians",
+  onChange: (b) => { state.beta.target = b; wake(); },
+  onInput: () => { stopGlide(); dismissTutorial(); },
+});
+placeSliders();
+
+function applyTheme(name) {
+  TH = THEMES[name];
+  document.documentElement.dataset.theme = name;
+  darkToggle.setAttribute("aria-checked", String(name === "dark"));
+  if (state.scene) render();
+}
+const darkToggle = document.getElementById("dark-mode");
+darkToggle.addEventListener("click", () => applyTheme(TH === THEMES.dark ? "light" : "dark"));
+applyTheme(THEME_INIT);
+
+const fixToggle = document.getElementById("fix-axes");
+fixToggle.setAttribute("aria-checked", String(state.fixed));
+fixToggle.addEventListener("click", () => {
+  state.fixed = !state.fixed;
+  fixToggle.setAttribute("aria-checked", String(state.fixed));
+  wake();
+});
+
+const picker = document.getElementById("harmonic-picker");
+for (const k of HARMONICS) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.setAttribute("role", "radio");
+  btn.setAttribute("aria-checked", k === state.k ? "true" : "false");
+  btn.innerHTML = `<i>k</i> = ${k}`;
+  btn.addEventListener("click", () => setHarmonic(k));
+  picker.appendChild(btn);
+}
+function setHarmonic(k) {
+  if (k === state.k) return;
+  const snap = new Map(state.lastVerts);
+  state.morph = { snap, t: 0 };
+  state.alpha = new Map([...state.alpha].filter(([n]) => snap.has(n)));
+  state.k = k;
+  [...picker.children].forEach((b, i) => b.setAttribute("aria-checked", HARMONICS[i] === k ? "true" : "false"));
+  labelOptButton();
+  wake();
+}
+
+let lastReadout = "";
+function renderReadouts(m) {
+  const absB = Math.hypot(m.B[0], m.B[1]);
+  const zero = !(m.sumAbs > 0) || absB < ZERO_TOL_REL * m.sumAbs;
+  const arg = zero ? "\u2014" : `${minus((Math.atan2(m.B[1], m.B[0]) * 180 / Math.PI).toFixed(1))}\u00b0`;
+  const k = m.k;
+  const html =
+    `<div class="stat"><span class="k">|<i>B</i><sub>${k}</sub>|</span><span class="v">${absB.toFixed(3)}</span></div>` +
+    `<div class="stat"><span class="k">arg <i>B</i><sub>${k}</sub></span><span class="v">${arg}</span></div>`;
+  if (html !== lastReadout) { readoutsEl.innerHTML = html; lastReadout = html; }
+}
+
+function hoverInfo(sc) {
+  if (!state.hl.size && !state.hlc.size) return null;
+  const { cb, k } = sc.model;
+  const pow = (j) => { const c = cb.c[j - cb.n[0]]; return c ? c[0] * c[0] + c[1] * c[1] : 0; };
+  const list = [];
+  for (const [n, w] of state.hl) {
+    const a = sc.ph.arrows.find((q) => q.n === n);
+    if (!a || w < 2e-3) continue;
+    list.push({ n, m: n - k, w, color: lineColor(a.ckey), pn: pow(n), pm: pow(n - k) });
+  }
+  const combList = [];
+  for (const [n, p] of state.hlc) {
+    const a = sc.ph.arrows.find((q) => q.n === n);
+    if (!a || p <= 0) continue;
+    combList.push({ n, m: n - k, p, color: lineColor(a.ckey), pn: pow(n), pm: pow(n - k) });
+  }
+  if (!list.length && !combList.length) return null;
+  const g = Math.min(1, list.reduce((acc, h) => acc + h.w, 0));   // overall dimming amount
+  const fac = (own) => 1 - (1 - HOVER_DIM_ALPHA) * Math.max(0, g - Math.min(1, own));
+  return {
+    list, combList, g,
+    arrowFac: (n) => fac(list.reduce((acc, h) => acc + (h.n === n ? h.w : 0), 0)),
+    lineFac: (j) => fac(list.reduce((acc, h) => acc + (h.n === j || h.m === j ? h.w : 0), 0)),
+  };
+}
+
+function setHover(n) {
+  if (n === state.hoverN) return;
+  state.hoverN = n;
+  wake();
+}
+svgPh.addEventListener("pointermove", (ev) => {
+  const t = ev.target.closest && ev.target.closest("[data-n]");
+  setHover(t ? +t.dataset.n : null);
+});
+svgPh.addEventListener("pointerleave", () => setHover(null));
+
+function render() {
+  const sc = state.scene;
+  const hv = hoverInfo(sc);
+  svgSpec.innerHTML = renderSpectrum(sc.spec, false, "live-spec", hv);
+  svgPh.innerHTML = renderPhasor(sc.ph, false, "live-ph", hv);
+  renderReadouts(sc.model);
+}
+
+
+
+// =============================================================================
+// SCRUBBABLE Q READOUTS (scroll / drag / arrow keys; double-click resets)
+// =============================================================================
+
+// --- flip-card digit display ---------------------------------------------------------------
+//   Each digit is a card split at a hinge. On a change the top half of the old digit folds
+//   down while the bottom half of the new one swings into place (classic split-flap, drawn flat).
+const cardHTML = (ch) =>
+  `<span class="fc"><span class="fc-half fc-top"><b>${ch}</b></span><span class="fc-half fc-bot"><b>${ch}</b></span>` +
+  `<span class="fc-half fc-top fc-flap fc-flap-top"><b></b></span><span class="fc-half fc-bot fc-flap fc-flap-bot"><b></b></span></span>`;
+const shape = (str) => str.replace(/[0-9]/g, "d");
+
+function flipCard(cell, from, to, animate) {
+  const q = (sel) => cell.querySelector(sel);
+  for (const a of cell._anims || []) a.cancel();
+  cell._anims = [];
+  cell._ch = to;
+  q(".fc-top:not(.fc-flap) b").textContent = to;
+  if (!animate || REDUCED_MOTION || from === to) { q(".fc-bot:not(.fc-flap) b").textContent = to; return; }
+  q(".fc-bot:not(.fc-flap) b").textContent = from;
+  q(".fc-flap-top b").textContent = from;
+  q(".fc-flap-bot b").textContent = to;
+  const half = FLIP_MS / 2;
+  const a1 = q(".fc-flap-top").animate(
+    [{ transform: "rotateX(0deg)", opacity: 1, filter: "brightness(1)" },
+     { transform: "rotateX(-90deg)", opacity: 1, filter: "brightness(0.7)" }],
+    { duration: half, easing: "cubic-bezier(0.5, 0, 0.9, 0.6)", fill: "forwards" });
+  const a2 = q(".fc-flap-bot").animate(
+    [{ transform: "rotateX(90deg)", opacity: 1, filter: "brightness(1.25)" },
+     { transform: "rotateX(0deg)", opacity: 1, filter: "brightness(1)" }],
+    { duration: half, delay: half, easing: "cubic-bezier(0.2, 0.7, 0.3, 1.15)", fill: "both" });
+  cell._anims = [a1, a2];
+  a2.onfinish = () => {
+    if (cell._ch !== to) return;
+    q(".fc-bot:not(.fc-flap) b").textContent = to;
+    a1.cancel(); a2.cancel();
+  };
+}
+
+function setFlipGroup(group, str, animate) {
+  const prev = group._str ?? "";
+  if (shape(prev) !== shape(str)) {
+    // digit count or decimal-point position changed: rebuild, keeping old digits aligned from the right
+    const oldDigits = prev.replace(/\./g, "").split("");
+    let k = oldDigits.length - (str.replace(/\./g, "").length);
+    group.innerHTML = [...str].map((c) => {
+      if (c === ".") return `<span class="fc-dot">.</span>`;
+      const old = k >= 0 && k < oldDigits.length ? oldDigits[k] : "";
+      k++;
+      return cardHTML(old);
+    }).join("");
+    let j = 0;
+    for (const cell of group.querySelectorAll(".fc")) cell._ch = cell.querySelector(".fc-top b").textContent, j++;
+  }
+  const digits = str.replace(/\./g, "").split("");
+  group.querySelectorAll(".fc").forEach((cell, i) => {
+    if (cell._ch !== digits[i]) flipCard(cell, cell._ch, digits[i], animate);
+  });
+  group._str = str;
+}
+
+function buildFlip(holder, sci) {
+  holder.innerHTML = `<span class="fd-num"></span>` +
+    (sci ? `<span class="fd-times">\u00d710</span><span class="fd-exp"></span>` : "");
+}
+function digitPlaces(str) {             // power of ten of each digit, left to right
+  const dot = str.indexOf("."), intLen = dot < 0 ? str.length : dot;
+  const out = [];
+  for (let i = 0; i < intLen; i++) out.push(intLen - 1 - i);
+  for (let j = 1; dot >= 0 && j < str.length - dot; j++) out.push(-j);
+  return out;
+}
+function setFlip(holder, parts, animate) {
+  const num = holder.querySelector(".fd-num");
+  setFlipGroup(num, parts.m, animate);
+  const base = parts.e != null ? +parts.e : 0;
+  const places = digitPlaces(parts.m);
+  num.querySelectorAll(".fc").forEach((c, i) => { c.dataset.place = String(places[i] + base); });
+  if (parts.e != null) {
+    const ex = holder.querySelector(".fd-exp");
+    setFlipGroup(ex, parts.e, animate);
+    ex.querySelectorAll(".fc").forEach((c) => { c.dataset.place = "exp"; });
+  }
+}
+
+// --- the two scrubbable parameters: Qi and Qi/Qe ----------------------------------------
+function ledQ(q) {                        // { m: "8.00", e: "5" }
+  let e = Math.floor(Math.log10(q));
+  let m = +(q / 10 ** e).toFixed(2);
+  if (m >= 10) { m /= 10; e += 1; }
+  return { m: m.toFixed(2), e: String(e) };
+}
+function ledRatio(r) { return { m: (+r.toPrecision(3)).toPrecision(3) }; }   // 1.78, 0.0500, 12.0
+function textQ(q) { const { m, e } = ledQ(q); return `${m} \u00d7 10^${e}`; }
+
+const PARAMS = {
+  qi:    { min: Q_MIN, max: Q_MAX, value: GAMMA_I_GHZ == null ? QI : RATES.omegaR / (2 * RATES.gi), led: ledQ, text: textQ,
+           label: `<i>Q</i><sub>i</sub>`, aria: "Intrinsic Q" },
+  ratio: { min: QRATIO_MIN, max: QRATIO_MAX, value: GAMMA_I_GHZ == null ? QI / QE : RATES.ge / RATES.gi, led: ledRatio, text: (r) => ledRatio(r).m,
+           label: `<i>Q</i><sub>i</sub> / <i>Q</i><sub>e</sub>`, aria: "Ratio of intrinsic to external Q" },
+};
+for (const P of Object.values(PARAMS)) P.init = P.value;   // exact start values (display rounds)
+const paramsEl = document.getElementById("params");
+
+function applyParams() {
+  const Qi = PARAMS.qi.value, Qe = Qi / PARAMS.ratio.value;
+  RATES = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi, Qe });
+  wake();
+}
+function setParam(key, v) {
+  const P = PARAMS[key];
+  v = v === P.init ? v : +clamp(v, P.min, P.max).toPrecision(3);
+  if (v === P.value) return;
+  P.value = v;
+  const el = paramsEl.querySelector(`[data-param="${key}"]`);
+  setFlip(el.querySelector(".flipdisp"), P.led(v), true);
+  el.setAttribute("aria-valuenow", String(v));
+  el.setAttribute("aria-valuetext", P.text(v));
+  applyParams();
+}
+// step one digit: place = power of ten of the digit, or "exp" for the exponent card
+function stepParam(key, place, dir, units = 1) {
+  const P = PARAMS[key];
+  let v;
+  if (place === "exp") v = P.value * 10 ** dir;
+  else {
+    v = P.value + dir * units * 10 ** place;
+    if (v <= 0 && units > 1) v = P.value + dir * 10 ** place;   // big step would cross zero: single step
+    if (v <= 0) return;                                   // can't step a digit below zero
+    v = +v.toPrecision(12);                               // drop float dust before rounding
+  }
+  setParam(key, v);
+}
+
+for (const [key, P] of Object.entries(PARAMS)) {
+  const el = document.createElement("div");
+  el.className = "stat scrub";
+  el.dataset.param = key;
+  el.tabIndex = 0;
+  el.setAttribute("role", "slider");
+  el.setAttribute("aria-label", P.aria);
+  el.setAttribute("aria-valuemin", String(P.min));
+  el.setAttribute("aria-valuemax", String(P.max));
+  el.setAttribute("aria-valuenow", String(P.value));
+  el.setAttribute("aria-valuetext", P.text(P.value));
+  el.innerHTML = `<span class="k">${P.label}</span><span class="flipdisp"></span>`;
+  paramsEl.appendChild(el);
+  buildFlip(el.querySelector(".flipdisp"), key === "qi");
+  setFlip(el.querySelector(".flipdisp"), P.led(P.value), false);
+
+  // the digit to step: the card under the pointer, else the last mantissa digit
+  const lastPlace = () => {
+    const cards = el.querySelectorAll(".fd-num .fc");
+    return +cards[cards.length - 1].dataset.place;
+  };
+  const placeAt = (target) => {
+    const c = target && target.closest && target.closest(".fc");
+    if (!c) return lastPlace();
+    return c.dataset.place === "exp" ? "exp" : +c.dataset.place;
+  };
+  let stepAcc = 0, lastT = -1e9, speed = 0, lastDir = 0;
+  el.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const raw = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    if (raw === 0) return;
+    const place = placeAt(ev.target);
+    const dir = raw < 0 ? 1 : -1;                           // scroll up = increase
+    // a wheel notch (line mode or a big pixel jump) counts as one step's worth of distance
+    const notch = ev.deltaMode !== 0 || Math.abs(raw) >= 50;
+    const px = notch ? Q_WHEEL_PX_PER_STEP : Math.abs(raw);
+    const dt = ev.timeStamp - lastT;
+    lastT = ev.timeStamp;
+    if (dt > Q_WHEEL_IDLE_MS || dir !== lastDir) { stepAcc = 0; speed = 0; }
+    lastDir = dir;
+    if (dt <= Q_WHEEL_IDLE_MS) {                            // smoothed scroll speed, px/s
+      const inst = (px / Math.max(dt, 8)) * 1000;
+      const a = 1 - Math.exp(-Math.max(dt, 8) / Q_SCROLL_SPEED_TAU_MS);
+      speed += a * (inst - speed);
+    }
+    const gain = place === "exp" ? 1 : Math.min(Q_SCROLL_GAIN_MAX, 1 + (speed / Q_SCROLL_V0) ** Q_SCROLL_POW);
+    stepAcc += (px / Q_WHEEL_PX_PER_STEP) * gain;
+    const n = Math.floor(stepAcc + 1e-9);
+    if (n < 1) return;
+    stepAcc -= n;
+    if (place === "exp") for (let i = 0; i < n; i++) stepParam(key, place, dir);
+    else stepParam(key, place, dir, n);
+  }, { passive: false });
+
+  let drag = null;
+  el.addEventListener("pointerdown", (ev) => {
+    drag = { x: ev.clientX, y: ev.clientY, v: P.value };
+    el.setPointerCapture(ev.pointerId);
+    el.classList.add("dragging");
+    ev.preventDefault();
+  });
+  el.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const fine = ev.shiftKey || ev.altKey ? Q_FINE_FACTOR : 1;
+    const px = (ev.clientX - drag.x) - (ev.clientY - drag.y);
+    setParam(key, drag.v * 10 ** ((px / Q_DRAG_PX_PER_DECADE) * fine));
+  });
+  const end = () => { drag = null; el.classList.remove("dragging"); };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  el.addEventListener("dblclick", () => setParam(key, P.init));
+  // keyboard: Left/Right choose the digit, Up/Down step it, Home/Enter reset
+  let kIdx = null;                                        // index into the display's cards
+  const cardsAll = () => [...el.querySelectorAll(".fc")];
+  const markKbd = () => cardsAll().forEach((c, i) => c.classList.toggle("kbd", i === kIdx));
+  el.addEventListener("focus", () => { if (kIdx == null) kIdx = el.querySelectorAll(".fd-num .fc").length - 1; markKbd(); });
+  el.addEventListener("blur", () => cardsAll().forEach((c) => c.classList.remove("kbd")));
+  el.addEventListener("keydown", (ev) => {
+    const cards = cardsAll();
+    if (kIdx == null || kIdx >= cards.length) kIdx = el.querySelectorAll(".fd-num .fc").length - 1;
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      ev.preventDefault();
+      kIdx = clamp(kIdx + (ev.key === "ArrowRight" ? 1 : -1), 0, cards.length - 1);
+    } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+      ev.preventDefault();
+      const c = cards[kIdx];
+      stepParam(key, c.dataset.place === "exp" ? "exp" : +c.dataset.place, ev.key === "ArrowUp" ? 1 : -1);
+    } else if (ev.key === "Home" || ev.key === "Enter") { ev.preventDefault(); setParam(key, P.init); }
+    else return;
+    markKbd();
+  });
+}
+
+// =============================================================================
+// "MAXIMIZE |B_k|": optimum (Delta, beta) for the current Qi, Qi/Qe, k; sliders glide there
+// =============================================================================
+
+function absHarmonic(Dghz, J, k) {
+  // |B_k| for comb amplitudes J[n + N] (n = -N..N) at detuning Dghz
+  const N = (J.length - 1) / 2, D = 2 * Math.PI * Dghz;
+  const cr = new Float64Array(J.length), ci = new Float64Array(J.length);
+  for (let i = 0; i < J.length; i++) {
+    const t = Physics.transmission(D + (i - N) * OMEGA, RATES.gi, RATES.ge);
+    cr[i] = J[i] * t[0]; ci[i] = J[i] * t[1];
+  }
+  let re = 0, im = 0;
+  for (let i = k; i < J.length; i++) {           // b = c_n conj(c_{n-k})
+    const j = i - k;
+    re += cr[i] * cr[j] + ci[i] * ci[j];
+    im += ci[i] * cr[j] - cr[i] * ci[j];
+  }
+  return Math.hypot(re, im);
+}
+const besselRow = (beta) => { const J = []; for (let n = -N_TRUNC; n <= N_TRUNC; n++) J.push(Physics.besselJ(n, beta)); return J; };
+
+function findOptimum(k) {
+  // |B_k(-Delta)| = |B_k(Delta)|, so search Delta >= 0 and mirror to the side the laser is on
+  const X = SPEC_HALF_SPAN_GHZ;
+  let best = { D: 0, b: 0, f: -1 };
+  for (let b = 0; b <= BETA_MAX + 1e-9; b += OPT_GRID_BETA_STEP) {
+    const J = besselRow(b);
+    for (let D = 0; D <= X + 1e-9; D += OPT_GRID_D_STEP_GHZ) {
+      const f = absHarmonic(D, J, k);
+      if (f > best.f) best = { D, b, f };
+    }
+  }
+  // pattern-search refinement
+  const f = (D, b) => absHarmonic(D, besselRow(b), k);
+  let sD = OPT_GRID_D_STEP_GHZ, sB = OPT_GRID_BETA_STEP;
+  while (sD > 1e-4) {
+    let moved = false;
+    for (const [dD, dB] of [[sD, 0], [-sD, 0], [0, sB], [0, -sB], [sD, sB], [-sD, -sB], [sD, -sB], [-sD, sB]]) {
+      const D = clamp(best.D + dD, 0, X), b = clamp(best.b + dB, BETA_MIN, BETA_MAX);
+      const v = f(D, b);
+      if (v > best.f + 1e-13) { best = { D, b, f: v }; moved = true; break; }
+    }
+    if (!moved) { sD /= 2; sB /= 2; }
+  }
+  const sign = state.D.target < 0 ? -1 : 1;
+  return { D: sign * best.D, beta: best.b, absB: best.f };
+}
+
+let glide = null;
+function stopGlide() { glide = null; }
+function glideTo(D1, b1) {
+  if (REDUCED_MOTION) { betaSlider.set(b1); detSlider.set(D1); return; }
+  // beta first, then detuning; a leg with nothing to move is skipped
+  const legs = [];
+  const b0 = betaSlider.get(), D0 = detSlider.get();
+  if (Math.abs(b1 - b0) >= BETA_STEP / 2) legs.push((e) => betaSlider.set(b0 + (b1 - b0) * e));
+  if (Math.abs(D1 - D0) >= DETUNING_STEP_GHZ / 2) legs.push((e) => detSlider.set(D0 + (D1 - D0) * e));
+  if (!legs.length) return;
+  glide = { t: 0, last: null };
+  const g = glide;
+  const step = (ts) => {
+    if (glide !== g) return;                       // cancelled or replaced
+    const dt = g.last == null ? 0 : Math.min((ts - g.last) / 1000, 1 / 30);
+    g.last = ts; g.t += dt;
+    const leg = Math.min(Math.floor(g.t / OPT_GLIDE_S), legs.length - 1);
+    for (let i = 0; i < leg; i++) legs[i](1);       // finish earlier legs exactly
+    legs[leg](easeInOutCubic(clamp(g.t / OPT_GLIDE_S - leg, 0, 1)));
+    if (g.t < legs.length * OPT_GLIDE_S) requestAnimationFrame(step); else glide = null;
+  };
+  requestAnimationFrame(step);
+}
+
+const optButton = document.getElementById("optimize");
+function labelOptButton() { optButton.innerHTML = `Maximize |<i>B</i><sub>${state.k}</sub>|`; }
+labelOptButton();
+optButton.title = "Find the detuning and \u03b2 that maximize |B_k| for the current Qi, Qi/Qe and harmonic, and slide there";
+optButton.addEventListener("click", () => {
+  dismissTutorial();
+  const o = findOptimum(state.k);
+  glideTo(o.D, o.beta);
+});
+
+// =============================================================================
+// FIRST-VISIT TIPS pointing at the two sliders
+// =============================================================================
+
+const TUTORIAL_KEY = "phasor-explorer-tips-seen";
+let tips = [];
+function placeTips() {
+  for (const t of tips) {
+    const r = t.target.getBoundingClientRect();
+    if (t.side === "below") { t.el.style.left = `${r.left + r.width / 2 - 26}px`; t.el.style.top = `${r.bottom + 14}px`; }
+    else { t.el.style.left = `${r.right + 16}px`; t.el.style.top = `${r.top + r.height / 2 - 22}px`; }
+  }
+}
+function dismissTutorial(markSeen = true) {
+  if (!tips.length) return;
+  if (markSeen && TUTORIAL_ONCE) { try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch (e) { /* storage blocked */ } }
+  for (const t of tips) {
+    t.el.classList.remove("show");
+    t.target.classList.remove("coach-pulse");
+    setTimeout(() => t.el.remove(), 250);
+  }
+  tips = [];
+  window.removeEventListener("resize", placeTips);
+}
+function showTutorial() {
+  dismissTutorial(false);
+  const make = (target, side, html, withButton) => {
+    const el = document.createElement("div");
+    el.className = `coach coach-${side}`;
+    el.setAttribute("role", "note");
+    el.innerHTML = html + (withButton ? `<button type="button" class="coach-ok">Got it</button>` : "");
+    document.body.appendChild(el);
+    return { el, target, side };
+  };
+  tips = [
+    make(detSlider.thumb, "below", `Drag to detune the laser from the ring resonance (\u0394).`, false),
+    make(betaSlider.thumb, "right", `Drag up to add phase modulation (\u03b2).`, true),
+  ];
+  for (const t of tips) t.el.querySelector(".coach-ok")?.addEventListener("click", () => dismissTutorial());
+  placeTips();
+  window.addEventListener("resize", placeTips);
+  tips.forEach((t, i) => setTimeout(() => {
+    if (!tips.includes(t)) return;
+    t.el.classList.add("show");
+    t.target.classList.add("coach-pulse");
+  }, REDUCED_MOTION ? 0 : i * TUTORIAL_STAGGER_S * 1000));
+}
+document.getElementById("show-tips").addEventListener("click", () => showTutorial());
+let tipsSeen = false;
+try { tipsSeen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch (e) { /* storage blocked */ }
+if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) setTimeout(showTutorial, TUTORIAL_DELAY_S * 1000);
+
+// =============================================================================
+// ANIMATION LOOP (runs only while something is moving)
+// =============================================================================
+
+let running = false, lastTs = null;
+function tick(ts) {
+  const dt = lastTs == null ? 1 / 60 : Math.min((ts - lastTs) / 1000, 1 / 30);
+  lastTs = ts;
+  const busy = update(dt);
+  render();
+  if (busy) requestAnimationFrame(tick);
+  else { running = false; lastTs = null; }
+}
+function wake() {
+  if (running) return;
+  running = true; lastTs = null;
+  requestAnimationFrame(tick);
+}
+// draw the first frame immediately (a tab opened in the background gets no
+// animation frames until it is shown), then let the intro animation run
+update(1 / 60);
+render();
+wake();
