@@ -7,8 +7,8 @@
  *   Delta = w_L - w_r   (Delta > 0: laser on the blue side of the resonance)
  *   t(d)  = (gamma_i - gamma_e - i d) / (gamma_i + gamma_e - i d),  d = w - w_r
  *   c_n   = J_n(beta) t(Delta + n Omega)
- *   b_{n,k} = c_n conj(c_{n-k}),   B_k = sum_n b_{n,k}
- *   P(t)  = P0 [B_0 + sum_{k>=1} 2|B_k| cos(k Omega t - arg B_k)]
+ *   b_{n,k} = c_n conj(c_{n-k}),   D_k = sum_n b_{n,k}
+ *   P(t)  = P0 [D_0 + sum_{k>=1} 2|D_k| cos(k Omega t - arg D_k)]
  * Units: angular rates in rad/ns, frequencies in GHz. Complex numbers are [re, im].
  * No DOM access here.
  */
@@ -86,7 +86,7 @@ const Physics = (() => {
     return out;
   }
 
-  /** B_k = sum_n b_{n,k}. */
+  /** D_k = sum_n b_{n,k}. */
   function harmonic(cb, k) {
     let re = 0, im = 0;
     for (const { b } of beatnotes(cb, k)) { re += b[0]; im += b[1]; }

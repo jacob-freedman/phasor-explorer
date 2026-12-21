@@ -54,13 +54,12 @@ const VIEW_TAU_S = 0.22;             // phasor-plane zoom and pan
 const VIEW_SHRINK_FRAC = 0.6;        // zoom in only when the chain is smaller than this fraction of the view
 const MORPH_DURATION_S = 0.5;        // chain morph when the harmonic changes
 const INTRO_FROM_BETA = 0.0;         // on load beta springs from here to BETA_INIT
-const OPT_GLIDE_S = 2.4;             // "Maximize |B_k|": each leg of the glide (beta first, then detuning)
+const OPT_GLIDE_S = 2.4;             // "Maximize |D_k|": each leg of the glide (beta first, then detuning)
 const OPT_GRID_D_STEP_GHZ = 0.1;     // optimizer coarse grid (then refined by pattern search)
 const OPT_GRID_BETA_STEP = 0.05;
 const TUTORIAL_ON = true;            // show the slider tips on a first visit
 const TUTORIAL_ONCE = true;          // remember (localStorage) that the tips were seen
 const TUTORIAL_DELAY_S = 0.5;        // tips appear this long after load
-const TUTORIAL_STAGGER_S = 0.35;     // second tip follows the first by this much
 
 // --- Phasor panel -------------------------------------------------------------------
 const HOVER_DIM_ALPHA = 0.25;        // hovering a phasor dims the other arrows and comb lines to this
@@ -90,7 +89,7 @@ const OVERLAP_DIST_FRAC = 0.01;
 const SHOW_RESULTANT = false;
 const RESULTANT_ALPHA = 0.45;
 const RESULTANT_LW = 3.0;
-const ZERO_TOL_REL = 1e-12;          // B_k treated as zero below this * sum|b|
+const ZERO_TOL_REL = 1e-12;          // D_k treated as zero below this * sum|b|
 const PHASOR_XLIM = null;            // [min, max] to fix the view, or null = auto
 const PHASOR_YLIM = null;
 const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load
@@ -157,7 +156,7 @@ const GRID_ALPHA = 0.1;
 const GRID_LW = 1.0;
 const ORIGIN_LINE_ALPHA = 0.45;
 const ORIGIN_LINE_LW = 1.0;
-const UNIT_CIRCLE_ON = true;         // |B_k| = 1: infinitely many equal-power lines, all in phase
+const UNIT_CIRCLE_ON = true;         // |D_k| = 1: infinitely many equal-power lines, all in phase
 const UNIT_CIRCLE_ALPHA = 0.35;
 const UNIT_CIRCLE_LW = 1.2;
 const UNIT_CIRCLE_DASH = "";
@@ -170,15 +169,20 @@ const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover
 
 // Desktop panels are 600 x 600 units. On a phone the panels get a smaller viewBox with the same
 // margins, so text and strokes stay a readable size when the panel is ~350 px wide.
-const MOBILE_MAX_WIDTH_PX = 760;     // at or below this window width: phone layout
+// Three layouts: desktop; phone portrait (stacked plots, sliders in a bottom dock); phone
+// landscape (plots side by side, sized to the screen height, controls in a side column).
+const MOBILE_MAX_WIDTH_PX = 760;     // portrait layout at or below this width (unless short + wide)
+const LANDSCAPE_MAX_HEIGHT_PX = 500; // landscape-phone layout: wider than tall and at most this tall
 const GEOM = {
-  desktop: { spec: { W: 600, H: 600, T2H: 96, ARGH: 96 }, ph: { W: 600, H: 600, S: 488 } },
-  mobile:  { spec: { W: 400, H: 470, T2H: 74, ARGH: 74 }, ph: { W: 400, H: 382, S: 288 } },
+  desktop:   { spec: { W: 600, H: 600, T2H: 96, ARGH: 96 }, ph: { W: 600, H: 600, S: 488 } },
+  portrait:  { spec: { W: 400, H: 470, T2H: 74, ARGH: 74 }, ph: { W: 400, H: 382, S: 288 } },
+  landscape: { spec: { W: 300, H: 360, T2H: 56, ARGH: 56 }, ph: { W: 330, H: 312, S: 218 } },
 };
+const ROTATE_YAY_S = 1.8;            // how long the "side by side" confirmation stays up
 const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
 const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
-function setGeometry(mobile) {
-  const g = mobile ? GEOM.mobile : GEOM.desktop;
+function setGeometry(mode) {
+  const g = GEOM[mode];
   Object.assign(SPEC, g.spec);
   Object.assign(PH, g.ph);
   SPEC.PW = SPEC.W - SPEC.L - SPEC.R;
@@ -187,7 +191,7 @@ function setGeometry(mobile) {
   SPEC.COMB_TOP = SPEC.T2_TOP + SPEC.T2H + SPEC.GAP;
   SPEC.ARG_TOP = SPEC.COMB_TOP + SPEC.COMBH + SPEC.GAP;
 }
-setGeometry(false);
+setGeometry("desktop");
 
 let RATES = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi: QI, Qe: QE,
                               gammaIGHz: GAMMA_I_GHZ, gammaEGHz: GAMMA_E_GHZ });
@@ -607,7 +611,10 @@ function renderSpectrum(sc, pub, id, hv = null) {
   }
   if (!pub) {
     const argAx = axesList[2];
-    for (const f of xticks) layers.frame += text(xs(f), argAx.top + argAx.h + 21, fmtTick(f, 5));
+    for (const f of xticks) {
+      if (SPEC.PW < 280 && Math.abs(f) % 10 !== 0) continue;   // narrow panel: label every other tick
+      layers.frame += text(xs(f), argAx.top + argAx.h + 21, fmtTick(f, 5));
+    }
     layers.frame += text(g.L + g.PW / 2, g.H - 12, "Detuning from carrier");
     layers.frame += vLabel2(24, g.T2_TOP + g.T2H / 2, "Power", "transmission");
     layers.frame += vLabel(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power");
@@ -692,7 +699,7 @@ function renderPhasor(sc, pub, id, hv = null) {
 
   layers.frame += axesFrame(PH.L, PH.T, PH.S, PH.S);
   if (!pub) {
-    const lab = `<tspan font-style="italic">B</tspan>${SUB(sc.k, "")}`;
+    const lab = `<tspan font-style="italic">D</tspan>${SUB(sc.k, "")}`;
     layers.frame += text(PH.L + PH.S / 2, PH.H - 12, `Re ${lab}`);
     layers.frame += vLabel(20, PH.T + PH.S / 2, `Im ${lab}`);
   }
@@ -781,7 +788,7 @@ function createSlider(root, o) {
 function placeSliders() {
   const det = document.getElementById("det-slider");
   const beta = document.getElementById("beta-slider");
-  if (isMobile()) {                                   // in the bottom dock: CSS places them
+  if (layoutMode() === "portrait") {                  // in the bottom dock: CSS places them
     for (const el of [det, beta]) for (const k of ["left", "right", "top", "bottom"]) el.style[k] = "";
     return;
   }
@@ -806,7 +813,7 @@ const detSlider = createSlider(document.getElementById("det-slider"), {
   format: (D) => `<span class="bprefix">\u0394/2\u03c0 = </span><span class="pval">${signed(D)}</span> GHz`,
   ariaLabel: "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)",
   onChange: (D) => { state.D.target = D; wake(); },
-  onInput: () => { stopGlide(); dismissTutorial(); },
+  onInput: () => { stopGlide(); tutorialEvent("det"); },
 });
 const betaSlider = createSlider(document.getElementById("beta-slider"), {
   vertical: true,
@@ -817,34 +824,71 @@ const betaSlider = createSlider(document.getElementById("beta-slider"), {
   format: (b) => `<span class="pval">${b.toFixed(2)}</span>`,
   ariaLabel: "Modulation depth beta, radians",
   onChange: (b) => { state.beta.target = b; wake(); },
-  onInput: () => { stopGlide(); dismissTutorial(); },
+  onInput: () => { stopGlide(); tutorialEvent("beta"); },
 });
-// --- phone layout: sliders move to a bottom dock (both horizontal), panels get the small geometry ---
-const mobileMQ = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`);
-function isMobile() { return mobileMQ.matches; }
-let layoutMobile = null, layoutLive = false;     // layoutLive: rest of the page initialised
+// --- layouts: desktop / phone portrait (bottom slider dock) / phone landscape (side by side) ---
+const landscapeMQ = window.matchMedia(`(orientation: landscape) and (max-height: ${LANDSCAPE_MAX_HEIGHT_PX}px)`);
+const narrowMQ = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`);
+const coarseMQ = window.matchMedia("(pointer: coarse)");
+function layoutMode() {
+  if (landscapeMQ.matches) return "landscape";
+  if (narrowMQ.matches) return "portrait";
+  return "desktop";
+}
+let layoutNow = null, layoutLive = false;      // layoutLive: rest of the page initialised
+let rotateHintClosed = false, rotateHintSeen = false;
 function applyLayout() {
-  const mob = isMobile();
-  if (mob === layoutMobile) return;
-  layoutMobile = mob;
+  const mode = layoutMode();
+  if (mode === layoutNow) return;
+  const prev = layoutNow;
+  layoutNow = mode;
+  document.documentElement.dataset.layout = mode;
   const det = detSlider.root, beta = betaSlider.root;
-  if (mob) {
+  if (mode === "portrait") {
     document.getElementById("dock-det").appendChild(det);
     document.getElementById("dock-beta").appendChild(beta);
   } else {
     document.querySelector(".det-cell").appendChild(det);
     document.querySelector(".beta-cell").appendChild(beta);
   }
-  betaSlider.setVertical(!mob);
-  setGeometry(mob);
-  for (const [svg, g] of [[svgSpec, SPEC], [svgPh, PH]]) svg.setAttribute("viewBox", `0 0 ${g.W} ${g.H}`);
+  // landscape: controls and readouts go to the side column; otherwise back where they were
+  const side = document.getElementById("side");
+  const controls = document.querySelector(".controls"), readouts = document.querySelector(".readouts");
+  if (mode === "landscape") { side.appendChild(controls); side.appendChild(readouts); }
+  else {
+    document.querySelector(".top").appendChild(controls);
+    document.querySelector(".blank-cell").after(readouts);
+  }
+  betaSlider.setVertical(mode !== "portrait");
+  setGeometry(mode);
+  for (const [svg, g] of [[svgSpec, SPEC], [svgPh, PH]]) {
+    svg.setAttribute("viewBox", `0 0 ${g.W} ${g.H}`);
+    svg.style.aspectRatio = `${g.W} / ${g.H}`;
+  }
   placeSliders();
+  // phone held upright: suggest turning it; when it is turned, confirm with a green flash
+  const hint = document.getElementById("rotate-hint");
+  const showHint = mode === "portrait" && coarseMQ.matches && !rotateHintClosed;
+  hint.classList.toggle("show", showHint);
+  if (showHint) rotateHintSeen = true;
+  if (prev === "portrait" && mode === "landscape" && rotateHintSeen) celebrateRotate();
   if (!layoutLive) return;
   update(0); render();
-  if (tips.length) showTutorial();                     // re-place the tips for the new layout
+  restartTutorialForLayout();
 }
+function celebrateRotate() {
+  const yay = document.getElementById("rotate-yay"), flash = document.getElementById("rotate-flash");
+  rotateHintClosed = true;                       // done: don't suggest it again this visit
+  for (const el of [yay, flash]) { el.classList.remove("show"); void el.offsetWidth; el.classList.add("show"); }
+  clearTimeout(celebrateRotate.t);
+  celebrateRotate.t = setTimeout(() => { yay.classList.remove("show"); flash.classList.remove("show"); }, ROTATE_YAY_S * 1000);
+}
+document.querySelector(".rotate-close").addEventListener("click", () => {
+  rotateHintClosed = true;
+  document.getElementById("rotate-hint").classList.remove("show");
+});
 applyLayout();
-mobileMQ.addEventListener("change", applyLayout);
+for (const mq of [landscapeMQ, narrowMQ]) mq.addEventListener("change", applyLayout);
 
 function applyTheme(name) {
   TH = THEMES[name];
@@ -892,8 +936,8 @@ function renderReadouts(m) {
   const arg = zero ? "\u2014" : `${minus((Math.atan2(m.B[1], m.B[0]) * 180 / Math.PI).toFixed(1))}\u00b0`;
   const k = m.k;
   const html =
-    `<div class="stat"><span class="k">|<i>B</i><sub>${k}</sub>|</span><span class="v">${absB.toFixed(3)}</span></div>` +
-    `<div class="stat"><span class="k">arg <i>B</i><sub>${k}</sub></span><span class="v">${arg}</span></div>`;
+    `<div class="stat"><span class="k">|<i>D</i><sub>${k}</sub>|</span><span class="v">${absB.toFixed(3)}</span></div>` +
+    `<div class="stat"><span class="k">arg <i>D</i><sub>${k}</sub></span><span class="v">${arg}</span></div>`;
   if (html !== lastReadout) { readoutsEl.innerHTML = html; lastReadout = html; }
 }
 
@@ -1066,6 +1110,7 @@ function setParam(key, v) {
   v = v === P.init ? v : +clamp(v, P.min, P.max).toPrecision(3);
   if (v === P.value) return;
   P.value = v;
+  tutorialEvent("q");
   const el = paramsEl.querySelector(`[data-param="${key}"]`);
   setFlip(el.querySelector(".flipdisp"), P.led(v), true);
   el.setAttribute("aria-valuenow", String(v));
@@ -1190,11 +1235,11 @@ for (const [key, P] of Object.entries(PARAMS)) {
 }
 
 // =============================================================================
-// "MAXIMIZE |B_k|": optimum (Delta, beta) for the current Qi, Qi/Qe, k; sliders glide there
+// "MAXIMIZE |D_k|": optimum (Delta, beta) for the current Qi, Qi/Qe, k; sliders glide there
 // =============================================================================
 
 function absHarmonic(Dghz, J, k) {
-  // |B_k| for comb amplitudes J[n + N] (n = -N..N) at detuning Dghz
+  // |D_k| for comb amplitudes J[n + N] (n = -N..N) at detuning Dghz
   const N = (J.length - 1) / 2, D = 2 * Math.PI * Dghz;
   const cr = new Float64Array(J.length), ci = new Float64Array(J.length);
   for (let i = 0; i < J.length; i++) {
@@ -1212,7 +1257,7 @@ function absHarmonic(Dghz, J, k) {
 const besselRow = (beta) => { const J = []; for (let n = -N_TRUNC; n <= N_TRUNC; n++) J.push(Physics.besselJ(n, beta)); return J; };
 
 function findOptimum(k) {
-  // |B_k(-Delta)| = |B_k(Delta)|, so search Delta >= 0 and mirror to the side the laser is on
+  // |D_k(-Delta)| = |D_k(Delta)|, so search Delta >= 0 and mirror to the side the laser is on
   const X = SPEC_HALF_SPAN_GHZ;
   let best = { D: 0, b: 0, f: -1 };
   for (let b = 0; b <= BETA_MAX + 1e-9; b += OPT_GRID_BETA_STEP) {
@@ -1263,11 +1308,11 @@ function glideTo(D1, b1) {
 }
 
 const optButton = document.getElementById("optimize");
-function labelOptButton() { optButton.innerHTML = `Maximize |<i>B</i><sub>${state.k}</sub>|`; }
+function labelOptButton() { optButton.innerHTML = `Maximize |<i>D</i><sub>${state.k}</sub>|`; }
 labelOptButton();
-optButton.title = "Find the detuning and \u03b2 that maximize |B_k| for the current Qi, Qi/Qe and harmonic, and slide there";
+optButton.title = "Find the detuning and \u03b2 that maximize |D_k| for the current Qi, Qi/Qe and harmonic, and slide there";
 optButton.addEventListener("click", () => {
-  dismissTutorial();
+  tutorialEvent("opt");
   const o = findOptimum(state.k);
   glideTo(o.D, o.beta);
 });
@@ -1277,52 +1322,120 @@ optButton.addEventListener("click", () => {
 // =============================================================================
 
 const TUTORIAL_KEY = "phasor-explorer-tips-seen";
-let tips = [];
+// One bubble at a time with Next / Done; a step also advances when its control is used.
+// step: { target(), side, text(), pulse() -> elements to pulse, on: control kinds that advance it }
+function tutorialSteps() {
+  const mode = layoutMode(), touch = coarseMQ.matches;
+  const q = () => document.querySelector('[data-param="qi"] .flipdisp');
+  const qText = touch
+    ? `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Drag a digit up or down to change it.`
+    : `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Scroll over a digit to change it, or drag for big moves.`;
+  const steps = [];
+  if (mode === "portrait") {
+    steps.push({ target: () => document.getElementById("dock"), side: "above", on: ["det", "beta"],
+      pulse: () => [detSlider.thumb, betaSlider.thumb],
+      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to add phase modulation.` });
+  } else {
+    steps.push({ target: () => detSlider.thumb, side: "below", on: ["det"],
+      text: () => `Drag to detune the laser from the ring resonance (\u0394).` });
+    steps.push({ target: () => betaSlider.thumb, side: "right", on: ["beta"],
+      text: () => `Drag up to add phase modulation (\u03b2).` });
+  }
+  steps.push({ target: q, side: mode === "landscape" ? "left" : "below", on: ["q"], text: () => qText });
+  steps.push({ target: () => optButton, side: mode === "landscape" ? "left" : "below", on: ["opt"],
+    text: () => `Find the \u0394 and \u03b2 that give the strongest beat at the chosen harmonic k, and glide there.` });
+  return steps;
+}
+let tips = [];                                    // the bubble on screen (0 or 1 entries)
+let tutorial = null;                              // { steps, i, pending }
 function placeTips() {
   for (const t of tips) {
     const r = t.target.getBoundingClientRect();
-    if (t.side === "above") { t.el.style.left = "16px"; t.el.style.top = ""; t.el.style.bottom = `${window.innerHeight - r.top + 12}px`; }
-    else if (t.side === "below") { t.el.style.left = `${r.left + r.width / 2 - 26}px`; t.el.style.top = `${r.bottom + 14}px`; }
-    else { t.el.style.left = `${r.right + 16}px`; t.el.style.top = `${r.top + r.height / 2 - 22}px`; }
+    const w = t.el.offsetWidth, vw = window.innerWidth, pad = 10;
+    const cx = r.left + r.width / 2;
+    let left, top = "", bottom = "";
+    if (t.side === "above" || t.side === "below") {
+      left = clamp(cx - 30, pad, vw - w - pad);
+      t.el.style.setProperty("--ax", `${clamp(cx - left - 6, 14, w - 26)}px`);
+      if (t.side === "above") bottom = `${window.innerHeight - r.top + 12}px`;
+      else top = `${r.bottom + 14}px`;
+    } else if (t.side === "right") {
+      left = r.right + 16; top = `${r.top + r.height / 2 - 22}px`;
+    } else {                                       // left of the target
+      left = Math.max(pad, r.left - w - 16); top = `${Math.max(pad, r.top + r.height / 2 - 22)}px`;
+    }
+    Object.assign(t.el.style, { left: `${left}px`, top, bottom });
   }
 }
-function dismissTutorial(markSeen = true) {
-  if (!tips.length) return;
-  if (markSeen && TUTORIAL_ONCE) { try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch (e) { /* storage blocked */ } }
+function clearTip() {
   for (const t of tips) {
-    t.el.classList.remove("show");
-    for (const el of t.pulse || [t.target]) el.classList.remove("coach-pulse");
-    setTimeout(() => t.el.remove(), 250);
+    const el = t.el;
+    el.classList.remove("show");
+    for (const p of t.pulse) p.classList.remove("coach-pulse");
+    setTimeout(() => el.remove(), 250);
   }
   tips = [];
+}
+function dismissTutorial(markSeen = true) {
+  if (!tutorial) return;
+  if (markSeen && TUTORIAL_ONCE) { try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch (e) { /* storage blocked */ } }
+  clearTip();
+  tutorial = null;
   window.removeEventListener("resize", placeTips);
+  window.removeEventListener("scroll", placeTips);
+}
+function showStep(i) {
+  clearTip();
+  const st = tutorial.steps[i], n = tutorial.steps.length, last = i === n - 1;
+  const el = document.createElement("div");
+  el.className = `coach coach-${st.side}`;
+  el.setAttribute("role", "note");
+  el.innerHTML = `<div>${st.text()}</div><div class="coach-bar">
+      <span class="coach-count">${i + 1} of ${n}</span>
+      ${last ? "" : `<button type="button" class="coach-skip">Skip</button>`}
+      <button type="button" class="coach-ok">${last ? "Done" : "Next"}</button></div>`;
+  document.body.appendChild(el);
+  const target = st.target();
+  const t = { el, target, side: st.side, pulse: st.pulse ? st.pulse() : [target] };
+  tips = [t];
+  el.querySelector(".coach-ok").addEventListener("click", () => nextStep());
+  el.querySelector(".coach-skip")?.addEventListener("click", () => dismissTutorial());
+  if (layoutMode() === "portrait" && st.side !== "above") {
+    const r = target.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight - 140) target.scrollIntoView({ block: "center", behavior: REDUCED_MOTION ? "auto" : "smooth" });
+  }
+  placeTips();
+  void el.offsetWidth;                          // commit the hidden state so the fade-in runs
+  el.classList.add("show");
+  for (const p of t.pulse) p.classList.add("coach-pulse");
+}
+function nextStep() {
+  if (!tutorial) return;
+  if (tutorial.i >= tutorial.steps.length - 1) { dismissTutorial(); return; }
+  tutorial.i++;
+  showStep(tutorial.i);
+}
+// called when a control is used; advances the tutorial if it was pointing at that control
+function tutorialEvent(kind) {
+  if (!tutorial) return;
+  const st = tutorial.steps[tutorial.i];
+  if (!st.on.includes(kind) || tutorial.pending) return;
+  tutorial.pending = true;
+  setTimeout(() => { if (tutorial) { tutorial.pending = false; nextStep(); } }, 700);
 }
 function showTutorial() {
   dismissTutorial(false);
-  const make = (target, side, html, withButton) => {
-    const el = document.createElement("div");
-    el.className = `coach coach-${side}`;
-    el.setAttribute("role", "note");
-    el.innerHTML = html + (withButton ? `<button type="button" class="coach-ok">Got it</button>` : "");
-    document.body.appendChild(el);
-    return { el, target, side };
-  };
-  tips = isMobile()
-    ? [Object.assign(make(document.getElementById("dock"), "above",
-        `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to add phase modulation.`, true),
-        { pulse: [detSlider.thumb, betaSlider.thumb] })]
-    : [
-      make(detSlider.thumb, "below", `Drag to detune the laser from the ring resonance (\u0394).`, false),
-      make(betaSlider.thumb, "right", `Drag up to add phase modulation (\u03b2).`, true),
-    ];
-  for (const t of tips) t.el.querySelector(".coach-ok")?.addEventListener("click", () => dismissTutorial());
-  placeTips();
+  tutorial = { steps: tutorialSteps(), i: 0, pending: false };
+  showStep(0);
   window.addEventListener("resize", placeTips);
-  tips.forEach((t, i) => setTimeout(() => {
-    if (!tips.includes(t)) return;
-    t.el.classList.add("show");
-    for (const el of t.pulse || [t.target]) el.classList.add("coach-pulse");
-  }, REDUCED_MOTION ? 0 : i * TUTORIAL_STAGGER_S * 1000));
+  window.addEventListener("scroll", placeTips, { passive: true });
+}
+function restartTutorialForLayout() {        // layout changed mid-tutorial: rebuild steps, keep going
+  if (!tutorial) return;
+  const kinds = tutorial.steps[tutorial.i].on;
+  tutorial.steps = tutorialSteps();
+  tutorial.i = Math.max(0, tutorial.steps.findIndex((st) => st.on.some((k) => kinds.includes(k))));
+  showStep(tutorial.i);
 }
 document.getElementById("show-tips").addEventListener("click", () => showTutorial());
 let tipsSeen = false;

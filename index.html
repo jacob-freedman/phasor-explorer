@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Phase-to-amplitude-modulation with a ring filter</title>
-  <link rel="stylesheet" href="style.css?v=65a861dc">
+  <link rel="stylesheet" href="style.css?v=fd6ce7bd">
 </head>
 <body>
   <header class="top">
@@ -28,29 +28,41 @@
     <div class="cell det-cell">
       <div class="hslider" id="det-slider"></div>
     </div>
-    <div class="cell"></div>
+    <div class="cell blank-cell"></div>
     <div class="cell readouts">
       <div class="live" id="readouts" aria-live="polite"></div>
       <div class="params" id="params">
-        <button type="button" class="btn opt-btn" id="optimize">Maximize |<i>B</i><sub>1</sub>|</button>
+        <button type="button" class="btn opt-btn" id="optimize">Maximize |<i>D</i><sub>1</sub>|</button>
       </div>
     </div>
 
     <!-- row 2 -->
-    <div class="cell"><svg id="spec" viewBox="0 0 600 600" aria-label="Optical spectrum and ring transmission"></svg></div>
+    <div class="cell spec-cell"><svg id="spec" viewBox="0 0 600 600" aria-label="Optical spectrum and ring transmission"></svg></div>
     <div class="cell beta-cell">
       <div class="vslider" id="beta-slider"></div>
     </div>
-    <div class="cell"><svg id="phasor" viewBox="0 0 600 600" aria-label="Beatnote phasors in the complex plane"></svg></div>
+    <div class="cell ph-cell"><svg id="phasor" viewBox="0 0 600 600" aria-label="Beatnote phasors in the complex plane"></svg></div>
   </main>
 
-  <!-- phone layout only: the two sliders are moved here -->
+  <!-- phone landscape only: the controls and readouts are moved into this side column -->
+  <aside class="side" id="side"></aside>
+
+  <!-- phone portrait only: suggestion to rotate; and the confirmation once rotated -->
+  <div class="rotate-hint" id="rotate-hint" role="note">
+    <svg class="rotate-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.2"/><line x1="10.5" y1="18" x2="13.5" y2="18"/></svg>
+    <span>Turn your phone sideways to see the plots side by side</span>
+    <button type="button" class="rotate-close" aria-label="Hide this suggestion">&times;</button>
+  </div>
+  <div class="rotate-yay" id="rotate-yay" role="status" aria-live="polite">&#10003;&ensp;Side by side</div>
+  <div class="rotate-flash" id="rotate-flash" aria-hidden="true"></div>
+
+  <!-- phone portrait only: the two sliders are moved here -->
   <div class="dock" id="dock" aria-label="Sliders">
     <div class="dock-row" id="dock-det"></div>
     <div class="dock-row" id="dock-beta"></div>
   </div>
 
-  <script src="physics.js?v=141f4dfd"></script>
-  <script src="app.js?v=92743c1a"></script>
+  <script src="physics.js?v=a006dccf"></script>
+  <script src="app.js?v=6d5a2d16"></script>
 </body>
 </html>
