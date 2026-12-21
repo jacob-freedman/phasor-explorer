@@ -42,7 +42,7 @@ const DETUNING_INIT_GHZ = 4 * F_MOD_GHZ;   // Delta/2pi at load: ring resonance 
 const DETUNING_STEP_GHZ = 0.01;
 const BETA_MIN = 0.0;
 const BETA_MAX = 6.0;
-const BETA_INIT = 0.0;
+const BETA_INIT = 1.0;
 const BETA_STEP = 0.01;
 const HARMONICS = [1, 2, 3, 4];
 const HARMONIC_INIT = 1;
@@ -95,12 +95,13 @@ const PHASOR_XLIM = null;            // [min, max] to fix the view, or null = au
 const PHASOR_YLIM = null;
 const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load (desktop)
 const PHONE_FIXED_LIMITS_INIT = false; // ... and on a phone: axes track the current settings
-// Phone, axes not fixed. Comb: ymax follows PHONE_TRACK_PAD x the largest line power.
+// Axes not fixed (phone and desktop). Comb: ymax follows COMB_TRACK_PAD x the largest line power.
+// Phone only:
 // Phasor plane: centred on the origin, half-width one of PHONE_PH_LEVELS. It steps out a level
 // once the chain reaches PHONE_PH_OUT_FRAC of the current half-width, and back in only once the
 // chain fits inside PHONE_PH_IN_FRAC of the smaller one (hysteresis: no flicker at a threshold).
-const PHONE_TRACK_PAD = 1.5;               // headroom above the tallest line for the hover risers + bracket
-const PHONE_TRACK_MIN_YMAX = 0.02;   // smallest comb ymax (fraction of P0)
+const COMB_TRACK_PAD = 1.5;          // headroom above the tallest line for the hover risers + bracket
+const COMB_TRACK_MIN_YMAX = 0.02;    // smallest comb ymax (fraction of P0)
 const PHONE_PH_LEVELS = [0.1, 0.25, 0.5, 1.0];   // |D| units; |D_k| <= 1 so 1.0 always holds it
 const PHONE_PH_OUT_FRAC = 0.9;
 const PHONE_PH_IN_FRAC = 0.8;
@@ -158,7 +159,9 @@ const CARRIER_HALFWIDTH = 0.25;
 
 // --- Axes / grid / z-order (SVG draw order) -------------------------------------
 const AXES_LW = 2.0;
-const TICK_LEN = 6;
+const TICK_LEN_DESKTOP = 6;           // tick length (viewBox units) ...
+const PHONE_TICK_SCALE = 0.5;         // ... and on the phone, as a fraction of that
+let TICK_LEN = TICK_LEN_DESKTOP;       // set by setGeometry
 const TICK_W = 2.0;
 const FONT_PX = 15;
 const GRID_PHASOR = true;
@@ -202,7 +205,7 @@ const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than 
 const ZOOM_LABEL_PX = 11.5, ZOOM_VALUE_PX = 15;
 const ZOOM_BLOCK_H = 46;              // viewBox units taken by the zoom readout at the column top
 const SCORE_MIN_INTERVAL_MS = 120;    // score cards change at most this often (no flicker while dragging)
-const SCORE_ARG_DECIMALS = 0;         // arg D_k on the phone score card (whole degrees fit the column)
+const SCORE_ARG_DECIMALS = { portrait: 0, desktop: 1 };   // arg D_k score card (whole degrees fit the phone column)
 
 const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
 const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
@@ -210,6 +213,7 @@ function setGeometry(mode) {
   const g = GEOM[mode];
   Object.assign(SPEC, g.spec);
   Object.assign(PH, g.ph);
+  TICK_LEN = TICK_LEN_DESKTOP * (mode === "portrait" ? PHONE_TICK_SCALE : 1);
   deriveSpec();
 }
 function deriveSpec() {                // T2H = 0: no |t|^2 panel (curve drawn on the comb axes)
@@ -471,9 +475,7 @@ function update(dt) {
     J2max = Math.max(J2max, J2);
     if (a > 0.004) lines.push({ n, f, J2, c2, alpha: a });
   }
-  const yTgt = state.fixed ? FIXED_COMB_YLIM[1]
-    : track ? Math.max(PHONE_TRACK_MIN_YMAX, PHONE_TRACK_PAD * J2max)
-    : Math.max(0.1, Math.ceil((J2max * 1.12) / 0.05) * 0.05);
+  const yTgt = state.fixed ? FIXED_COMB_YLIM[1] : Math.max(COMB_TRACK_MIN_YMAX, COMB_TRACK_PAD * J2max);
   state.ymax = state.ymax == null ? yTgt : approach(state.ymax, yTgt, dt, VIEW_TAU_S);
   if (Math.abs(state.ymax - yTgt) > 1e-4) busy = true;
 
@@ -481,7 +483,7 @@ function update(dt) {
     spec: { D: m.D, lines, ymax: SPEC_YLIM ? SPEC_YLIM[1] : state.ymax,
             ymin: SPEC_YLIM ? SPEC_YLIM[0] : state.fixed ? FIXED_COMB_YLIM[0] : 0 },
     ph: { view, arrows, Bp, half: state.view.goal, showResultant: SHOW_RESULTANT && m.sumAbs > 0 &&
-          Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k, rd: readoutVals(m) },
+          Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k },
     model: m,
   };
   // --- hover highlight weights (ease in / out / cross-fade between arrows) ---
@@ -1030,49 +1032,35 @@ function setHarmonic(k) {
   wake();
 }
 
-function readoutVals(m) {
-  const absB = Math.hypot(m.B[0], m.B[1]);
-  const zero = !(m.sumAbs > 0) || absB < ZERO_TOL_REL * m.sumAbs;
-  const arg = zero ? "\u2014" : `${minus((Math.atan2(m.B[1], m.B[0]) * 180 / Math.PI).toFixed(1))}\u00b0`;
-  return { absB, arg };
-}
-// phone score cards: |D_k| and arg D_k as flip-card displays, numbers in pale green
+// score cards: |D_k| and arg D_k as flip-card displays, numbers in pale green. Desktop: in the
+// readout row above the phasor plot; phone: in the column beside the phasor axes.
 const scoreEl = document.getElementById("ph-score");
-let scoreK = null, scoreLast = 0, scoreShown = "";
+let scoreK = null, scoreHost = null, scoreLast = 0, scoreShown = "";
 function renderScore(m) {
-  if (layoutMode() !== "portrait") return;
-  const { absB } = readoutVals(m);
+  const mode = layoutMode(), host = mode === "portrait" ? scoreEl : readoutsEl;
+  const absB = Math.hypot(m.B[0], m.B[1]);
   const zero = !(m.sumAbs > 0) || absB < ZERO_TOL_REL * m.sumAbs;
   const deg = Math.atan2(m.B[1], m.B[0]) * 180 / Math.PI;
   const absS = absB.toFixed(3);
-  const argS = zero ? "\u2014" : minus(deg.toFixed(SCORE_ARG_DECIMALS));
-  if (scoreK !== m.k) {
-    scoreK = m.k;
+  const argS = zero ? "\u2014" : minus(deg.toFixed(SCORE_ARG_DECIMALS[mode]));
+  if (scoreK !== m.k || scoreHost !== host) {
+    if (scoreHost && scoreHost !== host) scoreHost.innerHTML = "";
+    scoreK = m.k; scoreHost = host;
     const D = `<i>D</i><sub>${m.k}</sub>`;
-    scoreEl.innerHTML =
-      `<div class="score"><span class="k">|${D}|</span><span class="flipdisp" id="score-abs"></span></div>` +
-      `<div class="score"><span class="k">arg ${D}</span><span class="flipdisp" id="score-arg"></span></div>`;
-    for (const id of ["score-abs", "score-arg"]) buildFlip(document.getElementById(id), false);
-    document.getElementById("score-arg").insertAdjacentHTML("beforeend", `<span class="fd-deg">\u00b0</span>`);
+    host.innerHTML =
+      `<div class="stat score"><span class="k">|${D}|</span><span class="flipdisp sc-abs"></span></div>` +
+      `<div class="stat score"><span class="k">arg ${D}</span><span class="flipdisp sc-arg"></span></div>`;
+    for (const c of ["sc-abs", "sc-arg"]) buildFlip(host.querySelector("." + c), false);
+    host.querySelector(".sc-arg").insertAdjacentHTML("beforeend", `<span class="fd-deg">\u00b0</span>`);
     scoreShown = "";
   }
   const key = absS + "|" + argS, now = performance.now();
   if (key === scoreShown) return;
   if (scoreShown && now - scoreLast < SCORE_MIN_INTERVAL_MS) { wake(); return; }   // try again next frame
   const animate = scoreShown !== "";
-  setFlip(document.getElementById("score-abs"), { m: absS }, animate);
-  setFlip(document.getElementById("score-arg"), { m: argS }, animate);
+  setFlip(host.querySelector(".sc-abs"), { m: absS }, animate);
+  setFlip(host.querySelector(".sc-arg"), { m: argS }, animate);
   scoreShown = key; scoreLast = now;
-}
-
-let lastReadout = "";
-function renderReadouts(m) {
-  const { absB, arg } = readoutVals(m);
-  const k = m.k;
-  const html =
-    `<div class="stat"><span class="k">|<i>D</i><sub>${k}</sub>|</span><span class="v">${absB.toFixed(3)}</span></div>` +
-    `<div class="stat"><span class="k">arg <i>D</i><sub>${k}</sub></span><span class="v">${arg}</span></div>`;
-  if (html !== lastReadout) { readoutsEl.innerHTML = html; lastReadout = html; }
 }
 
 function hoverInfo(sc) {
@@ -1112,12 +1100,63 @@ svgPh.addEventListener("pointermove", (ev) => {
   setHover(t ? +t.dataset.n : null);
 });
 svgPh.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "touch") setHover(null); });
-// touch: tap a phasor to highlight it, tap it again (or anywhere else) to clear
+// touch: put a finger anywhere on the phasor axes and the nearest phasor is highlighted; slide
+// to move between phasors. The highlight stays after lifting; tapping the same phasor again, or
+// anywhere off the axes, clears it.
+const TOUCH_AXES_SLOP = 14;            // viewBox units around the axes that still count as on them
+const TOUCH_MOVE_PX = 8;               // finger travel (px) that turns a tap into a slide
+function distToSegment(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+  const t = L2 > 0 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2, 0, 1) : 0;
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+// nearest phasor to a touch point: its n, null if none is drawn, undefined if off the axes
+function nearestPhasor(clientX, clientY) {
+  const ctm = svgPh.getScreenCTM();
+  if (!ctm || !state.scene) return undefined;
+  const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+  const s = TOUCH_AXES_SLOP;
+  if (p.x < PH.L - s || p.x > PH.L + PH.S + s || p.y < PH.T - s || p.y > PH.T + PH.S + s) return undefined;
+  const { view, arrows } = state.scene.ph;
+  const X = (x) => PH.L + (x - view.x0) * view.scale, Y = (y) => PH.T + (view.y1 - y) * view.scale;
+  let best = null, bd = Infinity;
+  for (const a of arrows) {
+    if (a.alpha < 0.05) continue;
+    const q1 = [X(a.p1[0]) + a.off[0], Y(a.p1[1]) + a.off[1]];
+    const q0 = a.headDir ? q1 : [X(a.p0[0]) + a.off[0], Y(a.p0[1]) + a.off[1]];
+    const d = distToSegment([p.x, p.y], q0, q1);
+    if (d < bd) { bd = d; best = a.n; }
+  }
+  return best;
+}
+let touchPick = null;                  // { id, x, y, n0, prev, moved } while a finger is down on the axes
+svgPh.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch") return;
+  const n = nearestPhasor(ev.clientX, ev.clientY);
+  if (n === undefined) return;                       // off the axes: the document handler clears
+  ev.preventDefault();
+  try { svgPh.setPointerCapture(ev.pointerId); } catch (e) { /* keep going without capture */ }
+  touchPick = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, n0: n, prev: state.hoverN, moved: false };
+  setHover(n);
+});
+svgPh.addEventListener("pointermove", (ev) => {
+  if (!touchPick || ev.pointerId !== touchPick.id) return;
+  if (Math.hypot(ev.clientX - touchPick.x, ev.clientY - touchPick.y) > TOUCH_MOVE_PX) touchPick.moved = true;
+  const n = nearestPhasor(ev.clientX, ev.clientY);
+  if (n !== undefined) setHover(n);
+});
+const endTouchPick = (ev) => {
+  if (!touchPick || ev.pointerId !== touchPick.id) return;
+  // a tap (no slide) on the phasor that was already highlighted clears it
+  if (!touchPick.moved && touchPick.prev != null && touchPick.prev === touchPick.n0) setHover(null);
+  touchPick = null;
+};
+svgPh.addEventListener("pointerup", endTouchPick);
+svgPh.addEventListener("pointercancel", endTouchPick);
 document.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType !== "touch") return;
-  const t = svgPh.contains(ev.target) && ev.target.closest && ev.target.closest("[data-n]");
-  const n = t ? +t.dataset.n : null;
-  setHover(n != null && n !== state.hoverN ? n : null);
+  if (svgPh.contains(ev.target) && nearestPhasor(ev.clientX, ev.clientY) !== undefined) return;
+  setHover(null);                                    // a tap anywhere off the phasor axes
 });
 
 function render() {
@@ -1125,7 +1164,6 @@ function render() {
   const hv = hoverInfo(sc);
   svgSpec.innerHTML = renderSpectrum(sc.spec, false, "live-spec", hv);
   svgPh.innerHTML = renderPhasor(sc.ph, false, "live-ph", hv);
-  renderReadouts(sc.model);
   renderScore(sc.model);
 }
 

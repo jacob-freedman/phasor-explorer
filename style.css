@@ -459,6 +459,9 @@ html[data-layout="portrait"] .beta-cell { display: none; }
 html[data-layout="portrait"] .spec-cell { grid-area: spec; }
 html[data-layout="portrait"] .ph-cell { grid-area: ph; position: relative; }
 .ph-score { display: none; }
+/* |D_k|, arg D_k score cards (both layouts): Q-style flip cards, pale green numbers */
+.score .fc, .score .fc-dot, .score .fd-deg { color: var(--score); }
+.fd-deg { align-self: flex-start; margin-left: 1px; font-size: 20px; }
 /* score column right of the phasor axes; app.js sets left/top/bottom from the plot geometry */
 html[data-layout="portrait"] .ph-score {
   display: flex;
@@ -580,6 +583,7 @@ html[data-layout="portrait"] .sheet #show-tips::after { content: " Show tips"; }
 /* touch: no double-tap zoom on controls; the Q displays take vertical drags */
 html[data-layout="portrait"] button, html[data-layout="portrait"] .switch { touch-action: manipulation; }
 html[data-layout="portrait"] .scrub { touch-action: none; }
+svg#phasor { touch-action: none; }   /* touch-and-slide picks phasors (app.js) */
 html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .sheet-backdrop { transition: none !important; }
