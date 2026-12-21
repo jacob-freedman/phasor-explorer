@@ -587,6 +587,7 @@ html[data-layout="portrait"] .sheet #show-tips::after { content: " Show tips"; }
 html[data-layout="portrait"] button, html[data-layout="portrait"] .switch { touch-action: manipulation; }
 html[data-layout="portrait"] .scrub { touch-action: none; }
 svg#phasor { touch-action: none; }   /* touch-and-slide picks phasors (app.js) */
+html[data-layout="portrait"] svg#phasor { overflow: visible; }   /* room for the zoom-change pulse on the corner limits */
 /* phone: the page is fixed in place; fingers only drive the controls and phasor picking */
 html[data-layout="portrait"], html[data-layout="portrait"] body {
   height: 100%;

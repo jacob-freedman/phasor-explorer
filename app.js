@@ -208,6 +208,8 @@ const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than 
 // Phone phasor panel: a column right of the axes holds the zoom (relative to the +/-1 view) at
 // the top and, centred in the space below it, flip-card displays of |D_k| and arg D_k.
 const ZOOM_LABEL_PX = 11.5, ZOOM_VALUE_PX = 15;
+const ZOOM_PULSE_S = 0.45;            // on a zoom-level change the zoom value and the corner limits
+const ZOOM_PULSE_AMP = 0.25;          // swell by this fraction (about each label's center) and settle back
 const ZOOM_BLOCK_H = 46;              // viewBox units taken by the zoom readout at the column top
 const SCORE_MIN_INTERVAL_MS = 120;    // score cards change at most this often (no flicker while dragging)
 const SCORE_ARG_DECIMALS = { portrait: 0, desktop: 1 };   // arg D_k score card (whole degrees fit the phone column)
@@ -438,6 +440,13 @@ function update(dt) {
   v.cy = approach(v.cy, cyG, dt, VIEW_TAU_S);
   const vt = 1e-3 * v.half;
   if (Math.abs(v.half - v.goal) > vt || Math.abs(v.cx - cxG) > vt || Math.abs(v.cy - cyG) > vt) busy = true;
+  // a new zoom level starts the pulse on the zoom readout and corner limits (phone)
+  if (state.lastGoal != null && v.goal !== state.lastGoal && !REDUCED_MOTION) state.zoomPulseT = 0;
+  state.lastGoal = v.goal;
+  if (state.zoomPulseT != null) {
+    state.zoomPulseT += dt;
+    if (state.zoomPulseT >= ZOOM_PULSE_S) state.zoomPulseT = null; else busy = true;
+  }
   const view = currentView(v);
 
   // --- overlap offsets (px), smoothed ---
@@ -704,6 +713,16 @@ function arrowPolygon(q0, q1, lw) {
   return pts.map((p) => `${r2(p[0])},${r2(p[1])}`).join(" ");
 }
 
+// zoom-level change pulse: a transform that swells text about (x, y) and settles back
+const textCenterX = (x, str, anchor, px) => {           // estimated horizontal center of a text run
+  const w = 0.56 * px * str.length;
+  return anchor === "end" ? x - w / 2 : anchor === "start" ? x + w / 2 : x;
+};
+function pulseAttr(x, y) {
+  if (state.zoomPulseT == null) return "";
+  const k = 1 + ZOOM_PULSE_AMP * Math.sin(Math.PI * clamp(state.zoomPulseT / ZOOM_PULSE_S, 0, 1));
+  return `transform="translate(${r2(x)} ${r2(y)}) scale(${k.toFixed(3)}) translate(${r2(-x)} ${r2(-y)})"`;
+}
 function renderPhasor(sc, pub, id, hv = null) {
   const { view } = sc;
   const X = (x) => PH.L + (x - view.x0) * view.scale;
@@ -733,9 +752,10 @@ function renderPhasor(sc, pub, id, hv = null) {
     // phone: no ticks; the limits are written at the bottom-left, bottom-right and top-left corners
     const tp = PH.TICK_PX, h = sc.half;
     const fmt = (v) => minus(String(+v.toPrecision(3)));
-    layers.frame += text(PH.L - 4, y1px + tp + 2, fmt(-h), "end", "", tp);            // (-h, -h)
-    layers.frame += text(x1px, y1px + tp + 2, fmt(h), "middle", "", tp);               // x = +h
-    layers.frame += text(PH.L - 4, PH.T + 0.7 * tp, fmt(h), "end", "", tp);            // y = +h
+    const lab = (x, y, s, anchor) => text(x, y, s, anchor, pulseAttr(textCenterX(x, s, anchor, tp), y - 0.35 * tp), tp);
+    layers.frame += lab(PH.L - 4, y1px + tp + 2, fmt(-h), "end");            // (-h, -h)
+    layers.frame += lab(x1px, y1px + tp + 2, fmt(h), "middle");              // x = +h
+    layers.frame += lab(PH.L - 4, PH.T + 0.7 * tp, fmt(h), "end");           // y = +h
   }
   const ox = X(0), oy = Y(0);
   if (ox >= PH.L && ox <= x1px) layers.origin += `<line x1="${r2(ox)}" y1="${PH.T}" x2="${r2(ox)}" y2="${y1px}" stroke="${TH.origin}" stroke-opacity="${ORIGIN_LINE_ALPHA}" stroke-width="${ORIGIN_LINE_LW}"/>`;
@@ -772,8 +792,9 @@ function renderPhasor(sc, pub, id, hv = null) {
     if (PH.INSIDE) {                     // zoom relative to the +/-1 view, top of the side column
       const x = x1px + 14, z = 1 / sc.half;
       layers.frame += text(x, PH.T + 12, "Zoom", "start", `fill-opacity="0.75"`, ZOOM_LABEL_PX);
-      layers.frame += text(x, PH.T + 31, `${+z.toPrecision(3)}\u00d7`, "start",
-        `font-weight="600" style="font-variant-numeric: tabular-nums"`, ZOOM_VALUE_PX);
+      const zs = `${z.toFixed(2)}\u00d7`;                                     // always 2 decimals: no reflow
+      layers.frame += text(x, PH.T + 31, zs, "start", `font-weight="600" style="font-variant-numeric: tabular-nums" ${
+        pulseAttr(textCenterX(x, zs, "start", ZOOM_VALUE_PX), PH.T + 26)}`, ZOOM_VALUE_PX);
     }
     if (PH.INSIDE) {                     // axis names right against the axes
       layers.frame += text(PH.L + PH.S / 2, y1px + 18, `Re ${lab}`);
