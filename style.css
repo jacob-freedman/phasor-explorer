@@ -610,7 +610,7 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 /* phone pull-to-refresh indicator (app.js) */
 .ptr {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 6px);
+  top: env(safe-area-inset-top);
   left: 50%;
   z-index: 60;
   width: 36px;
@@ -626,5 +626,6 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 }
 .ptr svg { width: 20px; height: 20px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ptr.ready svg { stroke: var(--ink); }
+.ptr.spin { transform: translate(-50%, 10px) !important; }
 .ptr.spin svg { animation: ptr-spin 0.7s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
