@@ -606,3 +606,25 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .sheet-backdrop { transition: none !important; }
 }
+
+/* phone pull-to-refresh indicator (app.js) */
+.ptr {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 6px);
+  left: 50%;
+  z-index: 60;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  transform: translate(-50%, 0);
+  pointer-events: none;
+}
+.ptr svg { width: 20px; height: 20px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ptr.ready svg { stroke: var(--ink); }
+.ptr.spin svg { animation: ptr-spin 0.7s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }

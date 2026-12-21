@@ -995,6 +995,51 @@ document.addEventListener("selectstart", (e) => { if (phoneLocked()) e.preventDe
 document.addEventListener("contextmenu", (e) => { if (phoneLocked()) e.preventDefault(); });
 document.addEventListener("dblclick", (e) => { if (phoneLocked()) e.preventDefault(); }, { passive: false });
 
+// phone: pull to refresh. The page is locked (above), which also turns off the browser's own
+// pull-to-refresh, so a downward swipe that starts anywhere except the phasor axes and the
+// controls that use drags (Q digits, slider dock, settings sheet, buttons) reloads the page once
+// it has been pulled PULL_REFRESH_PX; letting go sooner cancels.
+const PULL_REFRESH_PX = 90;            // finger travel (px) that triggers the reload
+const PULL_MAX_SHOW_PX = 70;           // the indicator stops following the finger here
+const ptrEl = document.createElement("div");
+ptrEl.className = "ptr";
+ptrEl.setAttribute("aria-hidden", "true");
+ptrEl.innerHTML = `<svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19.5 4.5v4h-4"/></svg>`;
+document.body.appendChild(ptrEl);
+let pull = null;                       // { id, y0 } while a pull may be in progress
+function showPull(dy) {
+  const t = Math.min(dy, PULL_REFRESH_PX) / PULL_REFRESH_PX;
+  ptrEl.style.transform = `translate(-50%, ${Math.min(dy * 0.6, PULL_MAX_SHOW_PX)}px) rotate(${t * 270}deg)`;
+  ptrEl.style.opacity = String(Math.min(1, dy / 30));
+  ptrEl.classList.toggle("ready", dy >= PULL_REFRESH_PX);
+}
+document.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch" || !phoneLocked() || pull) return;
+  const t = ev.target;
+  if (t.closest && t.closest(".scrub, .dock, .sheet, .sheet-backdrop, button, .coach")) return;
+  if (svgPh.contains(t) && scanPhasor(ev.clientX, ev.clientY) !== undefined) return;   // phasor picking
+  pull = { id: ev.pointerId, y0: ev.clientY };
+});
+document.addEventListener("pointermove", (ev) => {
+  if (!pull || ev.pointerId !== pull.id) return;
+  const dy = ev.clientY - pull.y0;
+  if (dy > 0) showPull(dy); else ptrEl.style.opacity = "0";
+});
+const endPull = (ev) => {
+  if (!pull || ev.pointerId !== pull.id) return;
+  const dy = ev.clientY - pull.y0;
+  pull = null;
+  if (ev.type === "pointerup" && dy >= PULL_REFRESH_PX) {
+    ptrEl.classList.add("spin");
+    location.reload();
+  } else {
+    ptrEl.style.opacity = "0";
+    ptrEl.style.transform = "translate(-50%, 0)";
+  }
+};
+document.addEventListener("pointerup", endPull);
+document.addEventListener("pointercancel", endPull);
+
 function openSheet() {
   sheet.classList.add("open");
   document.getElementById("sheet-backdrop").classList.add("open");
