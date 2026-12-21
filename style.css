@@ -7,6 +7,7 @@
   --thumb-ring: #1d1d1f;
   --accent: #1f6fd1;
   --param: #8c6a3c;          /* numbers of tunable parameters (beige/tan) */
+  --score: #3f7f45;          /* phone: |D_k|, arg D_k score cards (pale green) */
   --seg-bg: #eceef1;
   --switch-off: #cfd2d8;
   --switch-on: #6e737b;
@@ -27,6 +28,7 @@ html[data-theme="dark"] {
   --thumb-ring: #9ea3ab;
   --accent: #4f9dff;
   --param: #d2bf9b;
+  --score: #b5dcae;
   --seg-bg: #2a2f37;
   --switch-off: #474d58;
   --switch-on: #8a909a;
@@ -455,7 +457,26 @@ html[data-layout="portrait"] .blank-cell,
 html[data-layout="portrait"] .det-cell,
 html[data-layout="portrait"] .beta-cell { display: none; }
 html[data-layout="portrait"] .spec-cell { grid-area: spec; }
-html[data-layout="portrait"] .ph-cell { grid-area: ph; }
+html[data-layout="portrait"] .ph-cell { grid-area: ph; position: relative; }
+.ph-score { display: none; }
+/* score column right of the phasor axes; app.js sets left/top/bottom from the plot geometry */
+html[data-layout="portrait"] .ph-score {
+  display: flex;
+  position: absolute;
+  right: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  pointer-events: none;
+}
+html[data-layout="portrait"] .score { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+html[data-layout="portrait"] .score .k { font-size: 12px; color: var(--muted); }
+html[data-layout="portrait"] .score .flipdisp { padding: 4px 4px; gap: 1px; }
+html[data-layout="portrait"] .score .fd-num { gap: 1px; }
+html[data-layout="portrait"] .score .fc { --fc-w: 13px; --fc-h: 22px; font-size: 16px; color: var(--score); }
+html[data-layout="portrait"] .score .fc-dot, html[data-layout="portrait"] .score .fd-deg { color: var(--score); font-size: 16px; }
+html[data-layout="portrait"] .score .fd-deg { align-self: flex-start; margin-left: 1px; }
 /* Q bar: Maximize, Qi, Qi/Qe in one row; |D_k| and arg D_k are drawn inside the phasor plot */
 html[data-layout="portrait"] .readouts {
   grid-area: side;
