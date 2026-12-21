@@ -1579,7 +1579,24 @@ function phasorAxesRect() {
   if (!ctm) return svgPh.getBoundingClientRect();
   const p0 = new DOMPoint(PH.L, PH.T).matrixTransform(ctm);
   const p1 = new DOMPoint(PH.L + PH.S, PH.T + PH.S).matrixTransform(ctm);
-  return { left: p0.x, top: p0.y, width: p1.x - p0.x, height: p1.y - p0.y };
+  return { left: p0.x, top: p0.y, right: p1.x, bottom: p1.y, width: p1.x - p0.x, height: p1.y - p0.y };
+}
+// on-screen rectangle of the comb-line power axes
+function combAxesRect() {
+  const ctm = svgSpec.getScreenCTM();
+  if (!ctm) return svgSpec.getBoundingClientRect();
+  const p0 = new DOMPoint(SPEC.L, SPEC.COMB_TOP).matrixTransform(ctm);
+  const p1 = new DOMPoint(SPEC.L + SPEC.PW, SPEC.COMB_TOP + SPEC.COMBH).matrixTransform(ctm);
+  return { left: p0.x, top: p0.y, right: p1.x, bottom: p1.y, width: p1.x - p0.x, height: p1.y - p0.y };
+}
+// tutorial demo: highlight the longest phasor, as if the user had picked it
+function demoSelectPhasor() {
+  const arrows = state.scene ? state.scene.ph.arrows.filter((a) => a.alpha >= 0.05 && !a.headDir) : [];
+  if (!arrows.length) return;
+  const len = (a) => Math.hypot(a.p1[0] - a.p0[0], a.p1[1] - a.p0[1]);
+  const a = arrows.reduce((m, x) => (len(x) > len(m) ? x : m));
+  state.hoverN = a.n;                             // set directly: not a user action, so no tutorial event
+  wake();
 }
 function tutorialSteps() {
   const mode = layoutMode(), touch = coarseMQ.matches, phone = mode === "portrait";
@@ -1603,11 +1620,19 @@ function tutorialSteps() {
     text: () => `Set the degree of over-coupling here.` });
   steps.push({ target: () => optButton, side: phone ? "below" : "above", on: ["opt"],
     text: () => `Press this button to go to the \u0394 and \u03b2 that maximize amplitude modulation at the chosen harmonic.` });
-  steps.push({ target: () => svgPh, side: phone ? "above" : "left", on: ["hover"],
-    spot: phasorAxesRect, pulse: () => [],
+  steps.push({ target: () => svgPh, side: phone ? "above" : "left", on: [],
+    spot: () => [phasorAxesRect()], pulse: () => [],
+    text: () => `Each phasor in this plane is the beatnote between a pair of comb lines.` });
+  // the same, with one phasor picked for the user and the comb plot undimmed to show its pair
+  // (phone: the bubble hangs below the comb axes, over the dimmed phase panel, so it hides neither
+  // plot; its pointer is drawn on its bottom edge, aimed down at the phasor plot)
+  steps.push({ target: () => (phone ? { getBoundingClientRect: combAxesRect } : svgPh), side: phone ? "below" : "left",
+    caret: phone ? "above" : null, on: [],
+    spot: () => [phasorAxesRect(), combAxesRect()], pulse: () => [],
+    onShow: demoSelectPhasor, onHide: () => { if (!touchPick) setHover(null); },
     text: () => touch || phone
-      ? `Each phasor is the beatnote between a pair of comb lines. Drag your finger from left to right across this plot to indicate which beatnote pairs they are.`
-      : `Each phasor is the beatnote between a pair of comb lines. Hover over a phasor to indicate which pair of comb lines it comes from.` });
+      ? `Drag your finger from left to right across this plot to indicate which beatnote pairs they are.`
+      : `Hover over a phasor to indicate which pair of comb lines it comes from.` });
   if (phone) {
     steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],
       text: () => `Control the AM harmonic and other settings in this menu.` });
@@ -1623,10 +1648,17 @@ let tips = [];                                    // the bubble on screen (0 or 
 let tutorial = null;                              // { steps, i, pending }
 function placeTips() {
   for (const t of tips) {
-    if (t.spotEl) {
-      const r = t.spot(), pad = TUTORIAL_SPOT_PAD_PX;
-      Object.assign(t.spotEl.style, { left: `${r.left - pad}px`, top: `${r.top - pad}px`,
-        width: `${r.width + 2 * pad}px`, height: `${r.height + 2 * pad}px` });
+    if (t.spotEl) {                              // dim sheet with a rounded hole per rectangle
+      const W = window.innerWidth, H = window.innerHeight, pad = TUTORIAL_SPOT_PAD_PX, rr = 8;
+      let d = `M0 0H${W}V${H}H0Z`;
+      for (const r of t.spot()) {
+        const x = r.left - pad, y = r.top - pad, w = r.width + 2 * pad, h = r.height + 2 * pad;
+        d += `M${x + rr} ${y}H${x + w - rr}A${rr} ${rr} 0 0 1 ${x + w} ${y + rr}V${y + h - rr}` +
+             `A${rr} ${rr} 0 0 1 ${x + w - rr} ${y + h}H${x + rr}A${rr} ${rr} 0 0 1 ${x} ${y + h - rr}` +
+             `V${y + rr}A${rr} ${rr} 0 0 1 ${x + rr} ${y}Z`;
+      }
+      t.spotEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      t.spotEl.innerHTML = `<path d="${d}" fill-rule="evenodd"/>`;
     }
     const r = t.target.getBoundingClientRect();
     const w = t.el.offsetWidth, vw = window.innerWidth, pad = 10;
@@ -1652,6 +1684,7 @@ function clearTip() {
     for (const p of t.pulse) p.classList.remove("coach-pulse");
     setTimeout(() => el.remove(), 250);
     if (t.spotEl) { const sp = t.spotEl; sp.classList.remove("show"); setTimeout(() => sp.remove(), 250); }
+    if (t.onHide) t.onHide();
   }
   tips = [];
 }
@@ -1667,7 +1700,7 @@ function showStep(i) {
   clearTip();
   const st = tutorial.steps[i], n = tutorial.steps.length, last = i === n - 1;
   const el = document.createElement("div");
-  el.className = `coach coach-${st.side}`;
+  el.className = `coach coach-${st.caret || st.side}`;
   el.setAttribute("role", "note");
   el.innerHTML = `<div>${st.text()}</div><div class="coach-bar">
       <span class="coach-count">${i + 1} of ${n}</span>
@@ -1675,16 +1708,17 @@ function showStep(i) {
       <button type="button" class="coach-ok">${last ? "Done" : "Next"}</button></div>`;
   document.body.appendChild(el);
   const target = st.target();
-  const t = { el, target, side: st.side, pulse: st.pulse ? st.pulse() : [target], spot: st.spot || null, spotEl: null };
+  const t = { el, target, side: st.side, pulse: st.pulse ? st.pulse() : [target], spot: st.spot || null, spotEl: null,
+              onHide: st.onHide || null };
   if (t.spot) {                                 // dim everything but this rectangle
-    t.spotEl = document.createElement("div");
-    t.spotEl.className = "coach-spot";
+    t.spotEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    t.spotEl.setAttribute("class", "coach-spot");
     document.body.appendChild(t.spotEl);
   }
   tips = [t];
   el.querySelector(".coach-ok").addEventListener("click", () => nextStep());
   el.querySelector(".coach-skip")?.addEventListener("click", () => dismissTutorial());
-  if (layoutMode() === "portrait" && st.side !== "above") {
+  if (layoutMode() === "portrait" && st.side !== "above" && target.scrollIntoView) {
     const r = target.getBoundingClientRect();
     if (r.top < 0 || r.bottom > window.innerHeight - 140) target.scrollIntoView({ block: "center", behavior: REDUCED_MOTION ? "auto" : "smooth" });
   }
@@ -1692,6 +1726,7 @@ function showStep(i) {
   void el.offsetWidth;                          // commit the hidden state so the fade-in runs
   el.classList.add("show");
   if (t.spotEl) t.spotEl.classList.add("show");
+  if (st.onShow) st.onShow();
   for (const p of t.pulse) p.classList.add("coach-pulse");
 }
 function nextStep() {
