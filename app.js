@@ -114,6 +114,8 @@ const COMB_FOLLOWS_FIX = false;        // false: "Fix axes" fixes only the phaso
 const SPEC_MIN_POWER = 1e-4;         // show comb lines with |J_n|^2 above this
 const SPEC_YLIM = null;              // [min, max] for line power, or null = auto
 const T2_YLIM = [0, 1.05];
+const PHONE_SMALL_PANEL_PAD = 0.12;  // phone: |t|^2 and phase panels get this fraction of their
+                                     // range as headroom above the top tick and below the bottom one
 const ARG_YLIM = [-0.35, 2 * Math.PI + 0.35];
 const BEFORE_BAR_COLOR = null;      // null = same colour as its comb line
 const BEFORE_BAR_ALPHA = 1.0;
@@ -197,7 +199,7 @@ const GEOM = {
   desktop:  { spec: { W: 600, H: 600, B: 66, T2H: 96, ARGH: 96, GAP: 14, TICK_PX: 15, XLAB_DY: 12 },
               ph: { W: 600, H: 600, L: 92, T: 22, S: 488, INSIDE: false, TICK_PX: 15 } },
   // phone phasor: L0/R0 = side margins, B0 = room under the axes; H, S and L are set by fitPhone
-  portrait: { spec: { W: 400, H: 260, B: 46, T2H: 38, ARGH: 38, GAP: 12, TICK_PX: 12.5, XLAB_DY: 5 },
+  portrait: { spec: { W: 400, H: 260, B: 46, T2H: 46, ARGH: 46, GAP: 12, TICK_PX: 12.5, XLAB_DY: 5 },
               ph: { W: 400, H: 300, L: 38, T: 8, S: 268, L0: 38, R0: 2, B0: 26, RDW: 86, INSIDE: true, TICK_PX: 12.5 } },
 };
 const PHONE_SPEC_H_RANGE = [250, 470]; // limits on the fitted spectrum height (viewBox units)
@@ -551,8 +553,13 @@ function renderSpectrum(sc, pub, id, hv = null) {
   const layers = { grid: "", resonance: "", curves: "", stems: "", bars: "", hover: "", frame: "" };
   const overlay = g.T2H === 0;          // phone: |t|^2 drawn on the comb axes
   const combAx = { name: "comb", top: g.COMB_TOP, h: g.COMBH, ylim: [sc.ymin, sc.ymax] };
-  const argAx = { name: "arg", top: g.ARG_TOP, h: g.ARGH, ylim: ARG_YLIM };
-  const t2Ax = overlay ? combAx : { name: "t2", top: g.T2_TOP, h: g.T2H, ylim: T2_YLIM };
+  const padLim = (lim) => {                       // phone: keep the end ticks off the frame
+    if (layoutMode() !== "portrait") return lim;
+    const d = PHONE_SMALL_PANEL_PAD * (lim[1] - lim[0]);
+    return [lim[0] - d, lim[1] + d];
+  };
+  const argAx = { name: "arg", top: g.ARG_TOP, h: g.ARGH, ylim: padLim(ARG_YLIM) };
+  const t2Ax = overlay ? combAx : { name: "t2", top: g.T2_TOP, h: g.T2H, ylim: padLim(T2_YLIM) };
   const axesList = overlay ? [combAx, argAx] : [t2Ax, combAx, argAx];
   const ys = (ax, v) => ax.top + (1 - (v - ax.ylim[0]) / (ax.ylim[1] - ax.ylim[0])) * ax.h;
   let defs = "";
