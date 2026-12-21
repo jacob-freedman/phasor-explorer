@@ -69,7 +69,7 @@ const HOVER_HIT_PX = 16;             // hover target width around each arrow (SV
 const HOVER_BRACKET_GAP_PX = 34;     // bracket sits this far above the highest unfiltered-comb bar
 const HOVER_BRACKET_LW = 2.0;
 const HOVER_BRACKET_CORNER_PX = 5;   // rounded corners where the bracket meets the risers
-const HOVER_BRACKET_END_GAP_PX = 8;  // gap between the bracket's down-turned ends and the risers' tops
+const HOVER_BRACKET_END_GAP_PX = { desktop: 8, portrait: 3 };  // gap between the bracket's down-turned ends and the risers' tops
 const HOVER_RISER_LW = 1.6;          // dashed risers from the two comb lines up to the bracket
 const HOVER_RISER_DASH = "4 4";
 const HOVER_COMB_IN_S = 0.75;        // comb-plot hover marker: risers grow, then the bracket draws (total time)
@@ -605,13 +605,14 @@ function renderSpectrum(sc, pub, id, hv = null) {
       const draw = easeInOutCubic(clamp((h.p - HOVER_RISE_FRAC) / (1 - HOVER_RISE_FRAC), 0, 1));
       const xl = xs(h.m * F_MOD_GHZ), xr = xs(h.n * F_MOD_GHZ);      // lower (red) and upper line
       const r = Math.min(HOVER_BRACKET_CORNER_PX, Math.abs(xr - xl) / 4);
-      const riserTop = level + r + HOVER_BRACKET_END_GAP_PX;          // just below the bracket's ends
+      const riserTop = level + r + HOVER_BRACKET_END_GAP_PX[layoutMode()];   // just below the bracket's ends
       let g2 = "";
       for (const [x, pw, j] of [[xl, h.pm, h.m], [xr, h.pn, h.n]]) {
         const y0 = ys(comb, pw) - AFTER_BALL_R - 3;
         const y1 = y0 + (Math.min(riserTop, y0) - y0) * rise;
         if (y0 - y1 > 0.5) {
-          g2 += `<line x1="${r2(x)}" y1="${r2(y0)}" x2="${r2(x)}" y2="${r2(y1)}" stroke="${lineColor(j)}" ` +
+          // drawn from the tip down, so the dash pattern always starts with a dash at the tip
+          g2 += `<line x1="${r2(x)}" y1="${r2(y1)}" x2="${r2(x)}" y2="${r2(y0)}" stroke="${lineColor(j)}" ` +
                 `stroke-width="${HOVER_RISER_LW}" stroke-dasharray="${HOVER_RISER_DASH}" stroke-linecap="round"/>`;
         }
       }
@@ -975,6 +976,20 @@ window.addEventListener("resize", () => {
 
 // --- phone settings sheet (harmonic, fixed axes, theme, tips) ---
 const sheet = document.getElementById("sheet");
+// phone: the page itself never moves. Block pinch zoom (iOS gesture events), page panning /
+// rubber-banding (touchmove) and text selection; sliders, Q digits and phasor picking all use
+// pointer events, which still arrive.
+const phoneLocked = () => layoutMode() === "portrait";
+for (const t of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(t, (e) => { if (phoneLocked()) e.preventDefault(); }, { passive: false });
+}
+document.addEventListener("touchmove", (e) => {
+  if (phoneLocked() && e.cancelable) e.preventDefault();
+}, { passive: false });
+document.addEventListener("selectstart", (e) => { if (phoneLocked()) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (phoneLocked()) e.preventDefault(); });
+document.addEventListener("dblclick", (e) => { if (phoneLocked()) e.preventDefault(); }, { passive: false });
+
 function openSheet() {
   sheet.classList.add("open");
   document.getElementById("sheet-backdrop").classList.add("open");

@@ -584,6 +584,21 @@ html[data-layout="portrait"] .sheet #show-tips::after { content: " Show tips"; }
 html[data-layout="portrait"] button, html[data-layout="portrait"] .switch { touch-action: manipulation; }
 html[data-layout="portrait"] .scrub { touch-action: none; }
 svg#phasor { touch-action: none; }   /* touch-and-slide picks phasors (app.js) */
+/* phone: the page is fixed in place; fingers only drive the controls and phasor picking */
+html[data-layout="portrait"], html[data-layout="portrait"] body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html[data-layout="portrait"] body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-layout="portrait"] .top, html[data-layout="portrait"] .stage,
+html[data-layout="portrait"] .dock, html[data-layout="portrait"] .sheet,
+html[data-layout="portrait"] svg { touch-action: none; }
 html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .sheet-backdrop { transition: none !important; }
