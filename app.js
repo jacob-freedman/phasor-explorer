@@ -44,7 +44,7 @@ const BETA_MIN = 0.0;
 const BETA_MAX = 6.0;
 const BETA_INIT = 1.0;
 const BETA_STEP = 0.01;
-const HARMONICS = [1, 2, 3, 4];
+const HARMONICS = [1, 2, 3, 4, 5, 6];
 const HARMONIC_INIT = 1;
 
 // --- Animation -------------------------------------------------------------------
