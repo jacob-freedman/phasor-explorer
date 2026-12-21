@@ -103,7 +103,7 @@ const PHONE_FIXED_LIMITS_INIT = false; // ... and on a phone: axes track the cur
 // chain fits inside PHONE_PH_IN_FRAC of the smaller one (hysteresis: no flicker at a threshold).
 const COMB_TRACK_PAD = 1.5;          // headroom above the tallest line for the hover risers + bracket
 const COMB_TRACK_MIN_YMAX = 0.02;    // smallest comb ymax (fraction of P0)
-const PHONE_PH_LEVELS = [0.1, 0.25, 0.5, 1.0];   // |D| units; |D_k| <= 1 so 1.0 always holds it
+const PHONE_PH_LEVELS = [0.1, 0.25, 0.65, 1.0];   // |D| units; |D_k| <= 1 so 1.0 always holds it
 const PHONE_PH_OUT_FRAC = 0.9;
 const PHONE_PH_IN_FRAC = 0.8;
 const FIXED_PHASOR_HALF = 1.0;       // fixed phasor view: Re, Im in [-1, 1] (chain can never leave it)
