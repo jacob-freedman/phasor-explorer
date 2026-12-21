@@ -210,7 +210,7 @@ const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than 
 // phone "Phasor zoom" selector (HTML, beneath the score cards): the levels of PHONE_PH_LEVELS as
 // zoom factors relative to the +/-1 view, in a grid; a glass marker slides to the current level
 const ZOOM_GRID_COLS = 2;              // levels per row
-const ZOOM_DECIMALS = 2;               // 10.00x, 4.00x, 1.54x, 1.00x
+const ZOOM_SIG_FIGS = 3;               // 1.00x, 1.54x, 4.00x, 10.0x
 const ZOOM_GLASS_MS = 520;             // slide time of the glass marker (CSS transition)
 const SCORE_MIN_INTERVAL_MS = 120;    // score cards change at most this often (no flicker while dragging)
 const SCORE_ARG_DECIMALS = { portrait: 0, desktop: 1 };   // arg D_k score card (whole degrees fit the phone column)
@@ -1252,9 +1252,9 @@ function renderZoomSel(ph) {
   if (!zoomSelEl.dataset.built) {
     zoomSelEl.style.setProperty("--zcols", ZOOM_GRID_COLS);
     zoomSelEl.style.setProperty("--zglass-ms", `${REDUCED_MOTION ? 0 : ZOOM_GLASS_MS}ms`);
-    const order = lv.map((h, i) => i).sort((a, b) => lv[a] - lv[b]);      // most zoomed first
+    const order = lv.map((h, i) => i).sort((a, b) => lv[b] - lv[a]);      // least zoomed (1x) first
     zoomSelEl.innerHTML = `<span class="k">Phasor zoom</span><div class="zgrid"><span class="zglass"></span>${
-      order.map((i, j) => `<span class="zl" data-i="${i}" data-slot="${j}">${(1 / lv[i]).toFixed(ZOOM_DECIMALS)}\u00d7</span>`).join("")}</div>`;
+      order.map((i, j) => `<span class="zl" data-i="${i}" data-slot="${j}">${(1 / lv[i]).toPrecision(ZOOM_SIG_FIGS)}\u00d7</span>`).join("")}</div>`;
     zoomSelEl.dataset.built = "1";
   }
   // level shown: the one nearest the current goal half-width
