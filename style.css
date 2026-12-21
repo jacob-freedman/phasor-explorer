@@ -40,6 +40,9 @@ html[data-theme="dark"] {
 
 * { box-sizing: border-box; }
 
+/* iPhone Safari enlarges text in landscape unless told not to; the layouts are sized for 100% */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
 html, body {
   margin: 0;
   background: var(--page);
