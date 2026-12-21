@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Phase-to-amplitude-modulation with a ring filter</title>
-  <link rel="stylesheet" href="style.css?v=2fdd4ab9">
+  <link rel="stylesheet" href="style.css?v=57d23706">
 </head>
 <body>
   <header class="top">
@@ -48,6 +48,13 @@
   <aside class="side" id="side"></aside>
 
   <!-- phone portrait only: suggestion to rotate; and the confirmation once rotated -->
+  <!-- phone opened upright: a plain screen asking to rotate first -->
+  <div class="rotate-gate" id="rotate-gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+    <svg class="gate-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.2"/><line x1="10.5" y1="18" x2="13.5" y2="18"/></svg>
+    <h2 id="gate-title">Turn your phone sideways</h2>
+    <p>The spectrum and the phasor plot sit side by side in landscape.</p>
+    <button type="button" class="gate-skip" id="gate-skip">Continue upright</button>
+  </div>
   <div class="rotate-hint" id="rotate-hint" role="note">
     <svg class="rotate-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.2"/><line x1="10.5" y1="18" x2="13.5" y2="18"/></svg>
     <span>Turn your phone sideways to see the plots side by side</span>
@@ -63,6 +70,6 @@
   </div>
 
   <script src="physics.js?v=a006dccf"></script>
-  <script src="app.js?v=6d5a2d16"></script>
+  <script src="app.js?v=97eda6a2"></script>
 </body>
 </html>

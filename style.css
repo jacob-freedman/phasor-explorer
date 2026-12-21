@@ -489,7 +489,7 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 32px); }
 .flipdisp.coach-pulse, .btn.coach-pulse, .dock.coach-pulse { animation: coach-pulse 1.4s ease-out infinite; }
 
 /* ---------- rotate suggestion (phone portrait) and confirmation ---------- */
-.side, .rotate-hint, .rotate-yay, .rotate-flash { display: none; }
+.side, .rotate-hint, .rotate-yay, .rotate-flash, .rotate-gate { display: none; }
 html[data-layout="portrait"] .rotate-hint.show {
   display: flex;
   align-items: center;
@@ -638,3 +638,43 @@ html[data-layout="landscape"] .flipdisp { padding: 4px 6px; }
 html[data-layout="landscape"] .opt-btn { height: 36px; width: 100%; }
 html[data-layout="landscape"] .readouts .params { gap: 10px 10px; }
 html[data-layout="landscape"] .stat .v { font-size: 22px; }
+
+/* ---------- phone opened upright: plain screen asking to rotate ---------- */
+.rotate-gate.show {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  padding: 32px;
+  background: var(--page);
+  text-align: center;
+}
+.rotate-gate h2 { margin: 18px 0 0; font-size: 20px; font-weight: 600; color: var(--ink); }
+.rotate-gate p { margin: 0; max-width: 280px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.gate-icon {
+  width: 72px;
+  height: 72px;
+  fill: none;
+  stroke: var(--param);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  animation: rotate-nudge 2.6s ease-in-out infinite;
+}
+.gate-skip {
+  margin-top: 26px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 8px;
+  cursor: pointer;
+}
+html[data-layout="landscape"] .rotate-gate { display: none; }
+@media (prefers-reduced-motion: reduce) { .gate-icon { animation: none; } }

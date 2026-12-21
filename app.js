@@ -179,6 +179,8 @@ const GEOM = {
   landscape: { spec: { W: 300, H: 360, T2H: 56, ARGH: 56 }, ph: { W: 330, H: 312, S: 218 } },
 };
 const ROTATE_YAY_S = 1.8;            // how long the "side by side" confirmation stays up
+const ROTATE_GATE_ON = true;         // phone opened upright: plain "turn your phone" screen first
+const TUTORIAL_AFTER_ROTATE_S = 1.1; // after rotating, the tutorial starts this long after the flash
 const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
 const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
 function setGeometry(mode) {
@@ -837,6 +839,21 @@ function layoutMode() {
 }
 let layoutNow = null, layoutLive = false;      // layoutLive: rest of the page initialised
 let rotateHintClosed = false, rotateHintSeen = false;
+// the rotate screen is up from load until the phone is turned (or "Continue upright")
+let gateUp = ROTATE_GATE_ON && coarseMQ.matches && layoutMode() === "portrait";
+document.getElementById("rotate-gate").classList.toggle("show", gateUp);
+if (gateUp) rotateHintSeen = true;
+function closeGate(rotated) {
+  if (!gateUp) return;
+  gateUp = false;
+  document.getElementById("rotate-gate").classList.remove("show");
+  if (!rotated) {                                // stayed upright: the slim banner keeps the suggestion
+    document.getElementById("rotate-hint").classList.toggle("show", layoutMode() === "portrait" && !rotateHintClosed);
+  }
+  if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) {
+    setTimeout(() => { if (!tutorial) showTutorial(); }, (rotated ? TUTORIAL_AFTER_ROTATE_S : TUTORIAL_DELAY_S) * 1000);
+  }
+}
 function applyLayout() {
   const mode = layoutMode();
   if (mode === layoutNow) return;
@@ -868,10 +885,13 @@ function applyLayout() {
   placeSliders();
   // phone held upright: suggest turning it; when it is turned, confirm with a green flash
   const hint = document.getElementById("rotate-hint");
-  const showHint = mode === "portrait" && coarseMQ.matches && !rotateHintClosed;
+  const showHint = mode === "portrait" && coarseMQ.matches && !rotateHintClosed && !gateUp;
   hint.classList.toggle("show", showHint);
   if (showHint) rotateHintSeen = true;
-  if (prev === "portrait" && mode === "landscape" && rotateHintSeen) celebrateRotate();
+  if (prev === "portrait" && mode === "landscape" && rotateHintSeen) {
+    celebrateRotate();
+    if (gateUp) closeGate(true);
+  }
   if (!layoutLive) return;
   update(0); render();
   restartTutorialForLayout();
@@ -883,6 +903,7 @@ function celebrateRotate() {
   clearTimeout(celebrateRotate.t);
   celebrateRotate.t = setTimeout(() => { yay.classList.remove("show"); flash.classList.remove("show"); }, ROTATE_YAY_S * 1000);
 }
+document.getElementById("gate-skip").addEventListener("click", () => closeGate(false));
 document.querySelector(".rotate-close").addEventListener("click", () => {
   rotateHintClosed = true;
   document.getElementById("rotate-hint").classList.remove("show");
@@ -1440,7 +1461,8 @@ function restartTutorialForLayout() {        // layout changed mid-tutorial: reb
 document.getElementById("show-tips").addEventListener("click", () => showTutorial());
 let tipsSeen = false;
 try { tipsSeen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch (e) { /* storage blocked */ }
-if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) setTimeout(showTutorial, TUTORIAL_DELAY_S * 1000);
+// on a phone opened upright the tutorial waits for the rotate screen (see closeGate)
+if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen) && !gateUp) setTimeout(showTutorial, TUTORIAL_DELAY_S * 1000);
 
 // =============================================================================
 // ANIMATION LOOP (runs only while something is moving)
