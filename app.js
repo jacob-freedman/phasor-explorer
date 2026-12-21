@@ -1631,7 +1631,7 @@ function tutorialSteps() {
     spot: () => [phasorAxesRect(), combAxesRect()], pulse: () => [],
     onShow: demoSelectPhasor, onHide: () => { if (!touchPick) setHover(null); },
     text: () => touch || phone
-      ? `Drag your finger from left to right across this plot to indicate which beatnote pairs they are.`
+      ? `Drag your finger from left to right across the phasor plot to indicate which beatnote pairs they are.`
       : `Hover over a phasor to indicate which pair of comb lines it comes from.` });
   if (phone) {
     steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],
@@ -1658,6 +1658,9 @@ function placeTips() {
              `V${y + rr}A${rr} ${rr} 0 0 1 ${x + rr} ${y}Z`;
       }
       t.spotEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      // sized to the visible window in px: on iPhone Safari 100vh is taller than the visible area,
+      // which would stretch the sheet and push the holes down
+      Object.assign(t.spotEl.style, { width: `${W}px`, height: `${H}px` });
       t.spotEl.innerHTML = `<path d="${d}" fill-rule="evenodd"/>`;
     }
     const r = t.target.getBoundingClientRect();
@@ -1762,6 +1765,10 @@ let tipsSeen = false;
 try { tipsSeen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch (e) { /* storage blocked */ }
 // first visit: the tips start shortly after load
 if (new URLSearchParams(location.search).get("tips") === "0") tipsSeen = true;   // ?tips=0: skip (testing)
+{ // ?tipstep=N (testing): open the tutorial at step N (1-based) once the page has settled
+  const n = +new URLSearchParams(location.search).get("tipstep");
+  if (n > 0) { tipsSeen = true; setTimeout(() => { showTutorial(); for (let i = 1; i < n; i++) nextStep(); }, 2500); }
+}
 if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) setTimeout(showTutorial, TUTORIAL_DELAY_S * 1000);
 
 // =============================================================================

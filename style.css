@@ -633,9 +633,8 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 /* tutorial spotlight: a full-screen dim sheet with holes over the areas in focus (app.js draws it) */
 .coach-spot {
   position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
+  left: 0;
+  top: 0;
   z-index: 48;                 /* above the dock (40), below the tip bubble (50) */
   fill: rgba(0, 0, 0, 0.62);
   pointer-events: none;
