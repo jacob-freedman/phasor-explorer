@@ -179,7 +179,14 @@ const UNIT_CIRCLE_ON = true;         // |D_k| = 1: infinitely many equal-power l
 const UNIT_CIRCLE_ALPHA = 0.35;
 const UNIT_CIRCLE_LW = 1.2;
 const UNIT_CIRCLE_DASH = "";
-const Z_ORDER_PHASOR = ["grid", "origin", "unit", "arrows", "resultant"];   // frame always on top
+// --- shading of |D| > 1 (outside the unit circle, inside the axes) in the 1x view -------------
+// shown when the plot is at +/-1: the phone's 1.00x level, or desktop with "Fix axes" on; fades in
+// as the view's half-width goes from OUTSIDE_SHADE_FADE[0] to OUTSIDE_SHADE_FADE[1]
+const OUTSIDE_SHADE_ON = true;
+const OUTSIDE_SHADE_COLOR = { light: "#000000", dark: "#000000" };
+const OUTSIDE_SHADE_ALPHA = { light: 0.07, dark: 0.28 };
+const OUTSIDE_SHADE_FADE = [0.8, 0.97];
+const Z_ORDER_PHASOR = ["outside", "grid", "origin", "unit", "arrows", "resultant"];   // frame always on top
 const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover", "frame"];
 
 // =============================================================================
@@ -712,7 +719,7 @@ function renderPhasor(sc, pub, id, hv = null) {
   const { view } = sc;
   const X = (x) => PH.L + (x - view.x0) * view.scale;
   const Y = (y) => PH.T + (view.y1 - y) * view.scale;
-  const layers = { grid: "", origin: "", unit: "", arrows: "", resultant: "", frame: "" };
+  const layers = { outside: "", grid: "", origin: "", unit: "", arrows: "", resultant: "", frame: "" };
   const x1px = PH.L + PH.S, y1px = PH.T + PH.S;
   const defs = `<clipPath id="${id}-clip-ph"><rect x="${PH.L}" y="${PH.T}" width="${PH.S}" height="${PH.S}"/></clipPath>`;
 
@@ -746,6 +753,14 @@ function renderPhasor(sc, pub, id, hv = null) {
   if (ox >= PH.L && ox <= x1px) layers.origin += `<line x1="${r2(ox)}" y1="${PH.T}" x2="${r2(ox)}" y2="${y1px}" stroke="${TH.origin}" stroke-opacity="${ORIGIN_LINE_ALPHA}" stroke-width="${ORIGIN_LINE_LW}"/>`;
   if (oy >= PH.T && oy <= y1px) layers.origin += `<line x1="${PH.L}" y1="${r2(oy)}" x2="${x1px}" y2="${r2(oy)}" stroke="${TH.origin}" stroke-opacity="${ORIGIN_LINE_ALPHA}" stroke-width="${ORIGIN_LINE_LW}"/>`;
 
+  if (OUTSIDE_SHADE_ON && (PH.INSIDE || state.fixed)) {
+    const halfNow = (view.x1 - view.x0) / 2, [f0, f1] = OUTSIDE_SHADE_FADE;
+    const f = clamp((halfNow - f0) / (f1 - f0), 0, 1);
+    if (f > 0) {
+      const mode = TH === THEMES.dark ? "dark" : "light", R = view.scale, cx = X(0), cy = Y(0);
+      layers.outside += `<path fill-rule="evenodd" fill="${OUTSIDE_SHADE_COLOR[mode]}" fill-opacity="${(f * OUTSIDE_SHADE_ALPHA[mode]).toFixed(3)}" d="M${PH.L} ${PH.T}h${PH.S}v${PH.S}h${-PH.S}Z M${r2(cx - R)} ${r2(cy)}a${r2(R)} ${r2(R)} 0 1 0 ${r2(2 * R)} 0a${r2(R)} ${r2(R)} 0 1 0 ${r2(-2 * R)} 0Z"/>`;
+    }
+  }
   if (UNIT_CIRCLE_ON) {
     layers.unit += `<circle cx="${r2(X(0))}" cy="${r2(Y(0))}" r="${r2(view.scale)}" fill="none" stroke="${TH.unitCircle}" stroke-opacity="${UNIT_CIRCLE_ALPHA}" stroke-width="${UNIT_CIRCLE_LW}" stroke-dasharray="${UNIT_CIRCLE_DASH}"/>`;
   }
