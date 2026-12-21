@@ -955,10 +955,12 @@ function applyLayout() {
     document.getElementById("dock-det").appendChild(det);
     document.getElementById("dock-beta").appendChild(beta);
     document.getElementById("sheet-body").appendChild(controls);
+    document.getElementById("params").prepend(document.getElementById("optimize"));
   } else {
     document.querySelector(".det-cell").appendChild(det);
     document.querySelector(".beta-cell").appendChild(beta);
     document.querySelector(".top").appendChild(controls);
+    document.querySelector(".opt-cell").appendChild(document.getElementById("optimize"));
     closeSheet();
   }
   betaSlider.setVertical(mode !== "portrait");
@@ -1531,7 +1533,7 @@ function tutorialSteps() {
   }
   const phone = mode === "portrait";
   steps.push({ target: q, side: "below", on: ["q"], text: () => qText });
-  steps.push({ target: () => optButton, side: "below", on: ["opt"],
+  steps.push({ target: () => optButton, side: phone ? "below" : "above", on: ["opt"],
     text: () => `Find the \u0394 and \u03b2 that give the strongest beat at the chosen harmonic k, and glide there.` });
   if (phone) {
     steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],

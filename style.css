@@ -154,13 +154,15 @@ h1 {
 .stage {
   display: grid;
   grid-template-columns: minmax(380px, 1fr) 84px minmax(380px, 1fr);
-  grid-template-rows: 104px auto;
+  grid-template-rows: 104px auto auto;
   max-width: 1360px;
   margin: 0 auto;
   padding: 0 24px;
   column-gap: 8px;
 }
 .cell { position: relative; min-width: 0; }
+.opt-cell { grid-column: 3; grid-row: 3; display: flex; justify-content: center; padding-top: 16px; }
+html[data-layout="portrait"] .opt-cell { display: none; }
 
 svg#spec, svg#phasor {
   display: block;
@@ -231,15 +233,16 @@ svg#spec, svg#phasor {
 .vslider .slider-label { left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 10px; }
 
 /* ---------- readouts ---------- */
+/* desktop: |D_k|, arg D_k, Qi, Qi/Qe equally spaced (one gap everywhere), centred over the phasor panel */
 .readouts {
+  --readout-gap: 30px;
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: 26px;
+  justify-content: center;
+  gap: var(--readout-gap);
   padding: 0 4px 12px;
 }
-.readouts .live, .readouts .params { display: flex; align-items: flex-end; gap: 26px; }
-.readouts .params { gap: 14px; }
+.readouts .live, .readouts .params { display: flex; align-items: flex-end; gap: var(--readout-gap); }
 .stat { display: flex; flex-direction: column; gap: 2px; }
 
 /* scrubbable parameters, shown on flip-card digit displays */
