@@ -32,6 +32,7 @@ const Q_SCROLL_GAIN_MAX = 25;
 const Q_SCROLL_SPEED_TAU_MS = 60;    // smoothing of the measured scroll speed
 const Q_DRAG_PX_PER_DECADE = 250;    // drag up/right to raise Q (continuous)
 const Q_FINE_FACTOR = 0.2;           // hold Shift (or Alt) while dragging for fine control
+const Q_TOUCH_PX_PER_STEP = 14;      // touch: drag up/down on a digit, one step of it per this many px
 const FLIP_MS = 260;                 // flip-card digit change: top flap falls, then bottom flap lands
 
 // --- Controls ------------------------------------------------------------------
@@ -167,13 +168,26 @@ const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover
 // GEOMETRY (SVG viewBox units) AND DERIVED CONSTANTS
 // =============================================================================
 
+// Desktop panels are 600 x 600 units. On a phone the panels get a smaller viewBox with the same
+// margins, so text and strokes stay a readable size when the panel is ~350 px wide.
+const MOBILE_MAX_WIDTH_PX = 760;     // at or below this window width: phone layout
+const GEOM = {
+  desktop: { spec: { W: 600, H: 600, T2H: 96, ARGH: 96 }, ph: { W: 600, H: 600, S: 488 } },
+  mobile:  { spec: { W: 400, H: 470, T2H: 74, ARGH: 74 }, ph: { W: 400, H: 382, S: 288 } },
+};
 const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
-SPEC.PW = SPEC.W - SPEC.L - SPEC.R;
-SPEC.COMBH = SPEC.H - SPEC.T - SPEC.B - SPEC.T2H - SPEC.ARGH - 2 * SPEC.GAP;
-SPEC.T2_TOP = SPEC.T;
-SPEC.COMB_TOP = SPEC.T2_TOP + SPEC.T2H + SPEC.GAP;
-SPEC.ARG_TOP = SPEC.COMB_TOP + SPEC.COMBH + SPEC.GAP;
 const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
+function setGeometry(mobile) {
+  const g = mobile ? GEOM.mobile : GEOM.desktop;
+  Object.assign(SPEC, g.spec);
+  Object.assign(PH, g.ph);
+  SPEC.PW = SPEC.W - SPEC.L - SPEC.R;
+  SPEC.COMBH = SPEC.H - SPEC.T - SPEC.B - SPEC.T2H - SPEC.ARGH - 2 * SPEC.GAP;
+  SPEC.T2_TOP = SPEC.T;
+  SPEC.COMB_TOP = SPEC.T2_TOP + SPEC.T2H + SPEC.GAP;
+  SPEC.ARG_TOP = SPEC.COMB_TOP + SPEC.COMBH + SPEC.GAP;
+}
+setGeometry(false);
 
 let RATES = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi: QI, Qe: QE,
                               gammaIGHz: GAMMA_I_GHZ, gammaEGHz: GAMMA_E_GHZ });
@@ -703,7 +717,12 @@ function createSlider(root, o) {
   const track = root.querySelector(".track"), thumb = root.querySelector(".thumb");
   const bubble = root.querySelector(".bubble");
   thumb.setAttribute("aria-label", o.ariaLabel);
-  thumb.setAttribute("aria-orientation", o.vertical ? "vertical" : "horizontal");
+  function orient() {
+    root.classList.toggle("vslider", !!o.vertical);
+    root.classList.toggle("hslider", !o.vertical);
+    thumb.setAttribute("aria-orientation", o.vertical ? "vertical" : "horizontal");
+    for (const el of [thumb, bubble]) { el.style.top = ""; el.style.left = ""; }
+  }
   thumb.setAttribute("aria-valuemin", o.min);
   thumb.setAttribute("aria-valuemax", o.max);
   let value = o.value;
@@ -753,17 +772,23 @@ function createSlider(root, o) {
     if (o.onInput) o.onInput();
     set(o.fromPos(clamp(p, 0, 1)));
   });
+  orient();
   draw();
-  return { set, get: () => value, thumb };
+  return { set, get: () => value, thumb, root,
+           setVertical: (v) => { if (!!v === !!o.vertical) return; o.vertical = v; orient(); draw(); } };
 }
 
 function placeSliders() {
-  // detuning track spans exactly the comb x axis; beta track spans the spectrum stack
   const det = document.getElementById("det-slider");
+  const beta = document.getElementById("beta-slider");
+  if (isMobile()) {                                   // in the bottom dock: CSS places them
+    for (const el of [det, beta]) for (const k of ["left", "right", "top", "bottom"]) el.style[k] = "";
+    return;
+  }
+  // detuning track spans exactly the comb x axis; beta track spans the spectrum stack
   det.style.left = `${(SPEC.L / SPEC.W) * 100}%`;
   det.style.right = `${(SPEC.R / SPEC.W) * 100}%`;
   det.style.top = "0"; det.style.bottom = "0";
-  const beta = document.getElementById("beta-slider");
   beta.style.left = "0"; beta.style.right = "0";
   beta.style.top = `${(SPEC.T / SPEC.H) * 100}%`;
   beta.style.bottom = `${(SPEC.B / SPEC.H) * 100}%`;
@@ -778,7 +803,7 @@ const detSlider = createSlider(document.getElementById("det-slider"), {
   toPos: (D) => (-D + SPEC_HALF_SPAN_GHZ) / (2 * SPEC_HALF_SPAN_GHZ),
   fromPos: (p) => -(-SPEC_HALF_SPAN_GHZ + 2 * SPEC_HALF_SPAN_GHZ * p),
   label: "\u0394/2\u03c0",
-  format: (D) => `\u0394/2\u03c0 = <span class="pval">${signed(D)}</span> GHz`,
+  format: (D) => `<span class="bprefix">\u0394/2\u03c0 = </span><span class="pval">${signed(D)}</span> GHz`,
   ariaLabel: "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)",
   onChange: (D) => { state.D.target = D; wake(); },
   onInput: () => { stopGlide(); dismissTutorial(); },
@@ -794,7 +819,32 @@ const betaSlider = createSlider(document.getElementById("beta-slider"), {
   onChange: (b) => { state.beta.target = b; wake(); },
   onInput: () => { stopGlide(); dismissTutorial(); },
 });
-placeSliders();
+// --- phone layout: sliders move to a bottom dock (both horizontal), panels get the small geometry ---
+const mobileMQ = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`);
+function isMobile() { return mobileMQ.matches; }
+let layoutMobile = null, layoutLive = false;     // layoutLive: rest of the page initialised
+function applyLayout() {
+  const mob = isMobile();
+  if (mob === layoutMobile) return;
+  layoutMobile = mob;
+  const det = detSlider.root, beta = betaSlider.root;
+  if (mob) {
+    document.getElementById("dock-det").appendChild(det);
+    document.getElementById("dock-beta").appendChild(beta);
+  } else {
+    document.querySelector(".det-cell").appendChild(det);
+    document.querySelector(".beta-cell").appendChild(beta);
+  }
+  betaSlider.setVertical(!mob);
+  setGeometry(mob);
+  for (const [svg, g] of [[svgSpec, SPEC], [svgPh, PH]]) svg.setAttribute("viewBox", `0 0 ${g.W} ${g.H}`);
+  placeSliders();
+  if (!layoutLive) return;
+  update(0); render();
+  if (tips.length) showTutorial();                     // re-place the tips for the new layout
+}
+applyLayout();
+mobileMQ.addEventListener("change", applyLayout);
 
 function applyTheme(name) {
   TH = THEMES[name];
@@ -879,10 +929,18 @@ function setHover(n) {
   wake();
 }
 svgPh.addEventListener("pointermove", (ev) => {
+  if (ev.pointerType === "touch") return;              // touch: handled by tap below
   const t = ev.target.closest && ev.target.closest("[data-n]");
   setHover(t ? +t.dataset.n : null);
 });
-svgPh.addEventListener("pointerleave", () => setHover(null));
+svgPh.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "touch") setHover(null); });
+// touch: tap a phasor to highlight it, tap it again (or anywhere else) to clear
+document.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch") return;
+  const t = svgPh.contains(ev.target) && ev.target.closest && ev.target.closest("[data-n]");
+  const n = t ? +t.dataset.n : null;
+  setHover(n != null && n !== state.hoverN ? n : null);
+});
 
 function render() {
   const sc = state.scene;
@@ -1084,13 +1142,23 @@ for (const [key, P] of Object.entries(PARAMS)) {
 
   let drag = null;
   el.addEventListener("pointerdown", (ev) => {
-    drag = { x: ev.clientX, y: ev.clientY, v: P.value };
+    drag = { x: ev.clientX, y: ev.clientY, v: P.value,
+             touch: ev.pointerType === "touch", place: placeAt(ev.target), done: 0 };
     el.setPointerCapture(ev.pointerId);
     el.classList.add("dragging");
     ev.preventDefault();
   });
   el.addEventListener("pointermove", (ev) => {
     if (!drag) return;
+    if (drag.touch) {                                     // like a picker wheel: one digit step per few px
+      const want = Math.trunc((drag.y - ev.clientY) / Q_TOUCH_PX_PER_STEP);
+      while (drag.done !== want) {
+        const dir = want > drag.done ? 1 : -1;
+        stepParam(key, drag.place, dir);
+        drag.done += dir;
+      }
+      return;
+    }
     const fine = ev.shiftKey || ev.altKey ? Q_FINE_FACTOR : 1;
     const px = (ev.clientX - drag.x) - (ev.clientY - drag.y);
     setParam(key, drag.v * 10 ** ((px / Q_DRAG_PX_PER_DECADE) * fine));
@@ -1213,7 +1281,8 @@ let tips = [];
 function placeTips() {
   for (const t of tips) {
     const r = t.target.getBoundingClientRect();
-    if (t.side === "below") { t.el.style.left = `${r.left + r.width / 2 - 26}px`; t.el.style.top = `${r.bottom + 14}px`; }
+    if (t.side === "above") { t.el.style.left = "16px"; t.el.style.top = ""; t.el.style.bottom = `${window.innerHeight - r.top + 12}px`; }
+    else if (t.side === "below") { t.el.style.left = `${r.left + r.width / 2 - 26}px`; t.el.style.top = `${r.bottom + 14}px`; }
     else { t.el.style.left = `${r.right + 16}px`; t.el.style.top = `${r.top + r.height / 2 - 22}px`; }
   }
 }
@@ -1222,7 +1291,7 @@ function dismissTutorial(markSeen = true) {
   if (markSeen && TUTORIAL_ONCE) { try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch (e) { /* storage blocked */ } }
   for (const t of tips) {
     t.el.classList.remove("show");
-    t.target.classList.remove("coach-pulse");
+    for (const el of t.pulse || [t.target]) el.classList.remove("coach-pulse");
     setTimeout(() => t.el.remove(), 250);
   }
   tips = [];
@@ -1238,17 +1307,21 @@ function showTutorial() {
     document.body.appendChild(el);
     return { el, target, side };
   };
-  tips = [
-    make(detSlider.thumb, "below", `Drag to detune the laser from the ring resonance (\u0394).`, false),
-    make(betaSlider.thumb, "right", `Drag up to add phase modulation (\u03b2).`, true),
-  ];
+  tips = isMobile()
+    ? [Object.assign(make(document.getElementById("dock"), "above",
+        `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to add phase modulation.`, true),
+        { pulse: [detSlider.thumb, betaSlider.thumb] })]
+    : [
+      make(detSlider.thumb, "below", `Drag to detune the laser from the ring resonance (\u0394).`, false),
+      make(betaSlider.thumb, "right", `Drag up to add phase modulation (\u03b2).`, true),
+    ];
   for (const t of tips) t.el.querySelector(".coach-ok")?.addEventListener("click", () => dismissTutorial());
   placeTips();
   window.addEventListener("resize", placeTips);
   tips.forEach((t, i) => setTimeout(() => {
     if (!tips.includes(t)) return;
     t.el.classList.add("show");
-    t.target.classList.add("coach-pulse");
+    for (const el of t.pulse || [t.target]) el.classList.add("coach-pulse");
   }, REDUCED_MOTION ? 0 : i * TUTORIAL_STAGGER_S * 1000));
 }
 document.getElementById("show-tips").addEventListener("click", () => showTutorial());
@@ -1261,6 +1334,7 @@ if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) setTimeout(showTutorial, TUTORI
 // =============================================================================
 
 let running = false, lastTs = null;
+layoutLive = true;
 function tick(ts) {
   const dt = lastTs == null ? 1 / 60 : Math.min((ts - lastTs) / 1000, 1 / 30);
   lastTs = ts;
