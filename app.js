@@ -93,7 +93,14 @@ const RESULTANT_LW = 3.0;
 const ZERO_TOL_REL = 1e-12;          // D_k treated as zero below this * sum|b|
 const PHASOR_XLIM = null;            // [min, max] to fix the view, or null = auto
 const PHASOR_YLIM = null;
-const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load
+const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load (desktop)
+const PHONE_FIXED_LIMITS_INIT = false; // ... and on a phone: axes track the current settings
+// Phone, axes not fixed: the limits follow the plot continuously (no zoom-in hysteresis).
+// Phasor plane: square, centred on the chain, half-width = PHONE_TRACK_PAD x the chain's larger
+// half-extent (the origin is always included). Comb: ymax = PHONE_TRACK_PAD x the largest power.
+const PHONE_TRACK_PAD = 1.1;
+const PHONE_TRACK_MIN_HALF = 0.02;   // smallest phasor half-width (|D| units), e.g. at beta = 0
+const PHONE_TRACK_MIN_YMAX = 0.02;   // smallest comb ymax (fraction of P0)
 const FIXED_PHASOR_HALF = 1.0;       // fixed phasor view: Re, Im in [-1, 1] (chain can never leave it)
 const FIXED_COMB_YLIM = [0, 1.1];      // fixed line-power axis
 
@@ -299,7 +306,8 @@ const state = {
   hoverN: null,             // phasor n under the mouse (highlights its comb-line pair)
   hl: new Map(),            // phasor n -> highlight weight 0..1 (eased toward the hovered one)
   hlc: new Map(),           // phasor n -> comb-marker progress 0..1 (linear in time; slower, staged)
-  fixed: FIXED_LIMITS_INIT, // fixed axis limits (toggle)
+  fixed: window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`).matches
+    ? PHONE_FIXED_LIMITS_INIT : FIXED_LIMITS_INIT,   // fixed axis limits (toggle)
   viewFixed: null,          // mode the view goal was last set in
   lastVerts: new Map(),     // phasor n -> displayed end vertex (data)
   scene: null,
@@ -462,7 +470,10 @@ function update(dt) {
   }
   if (SHOW_RESULTANT) { xmin = Math.min(xmin, Bp[0]); xmax = Math.max(xmax, Bp[0]);
                         ymin = Math.min(ymin, Bp[1]); ymax = Math.max(ymax, Bp[1]); }
-  const halfT = Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * (1 + 2 * PHASOR_PAD_FRAC), 1e-6);
+  const track = document.documentElement.dataset.layout === "portrait";   // phone: tight tracking
+  const halfT = track
+    ? Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * PHONE_TRACK_PAD, PHONE_TRACK_MIN_HALF)
+    : Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * (1 + 2 * PHASOR_PAD_FRAC), 1e-6);
   const cxT = (xmin + xmax) / 2, cyT = (ymin + ymax) / 2;
   // fixed mode: centre on the origin, half-width FIXED_PHASOR_HALF
   const cxG = state.fixed ? 0 : cxT, cyG = state.fixed ? 0 : cyT;
@@ -471,7 +482,7 @@ function update(dt) {
   const v = state.view;
   if (state.viewFixed !== state.fixed) { v.goal = halfG; state.viewFixed = state.fixed; }
   else if (state.fixed) v.goal = halfG;
-  else if (halfT > v.goal || halfT < VIEW_SHRINK_FRAC * v.goal) v.goal = halfT;
+  else if (track || halfT > v.goal || halfT < VIEW_SHRINK_FRAC * v.goal) v.goal = halfT;
   v.half = approach(v.half, v.goal, dt, VIEW_TAU_S);
   v.cx = approach(v.cx, cxG, dt, VIEW_TAU_S);
   v.cy = approach(v.cy, cyG, dt, VIEW_TAU_S);
@@ -519,7 +530,9 @@ function update(dt) {
     J2max = Math.max(J2max, J2);
     if (a > 0.004) lines.push({ n, f, J2, c2, alpha: a });
   }
-  const yTgt = state.fixed ? FIXED_COMB_YLIM[1] : Math.max(0.1, Math.ceil((J2max * 1.12) / 0.05) * 0.05);
+  const yTgt = state.fixed ? FIXED_COMB_YLIM[1]
+    : track ? Math.max(PHONE_TRACK_MIN_YMAX, PHONE_TRACK_PAD * J2max)
+    : Math.max(0.1, Math.ceil((J2max * 1.12) / 0.05) * 0.05);
   state.ymax = state.ymax == null ? yTgt : approach(state.ymax, yTgt, dt, VIEW_TAU_S);
   if (Math.abs(state.ymax - yTgt) > 1e-4) busy = true;
 
