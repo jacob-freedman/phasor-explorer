@@ -433,7 +433,8 @@ function update(dt) {
   const halfG = state.fixed ? FIXED_PHASOR_HALF : halfT;
   if (!state.view) state.view = { cx: cxG, cy: cyG, half: halfG, goal: halfG };
   const v = state.view;
-  if (state.viewFixed !== state.fixed) { v.goal = halfG; state.viewFixed = state.fixed; }
+  if (track && state.zoomPick != null) v.goal = state.zoomPick;   // phone: level tapped in the zoom selector
+  else if (state.viewFixed !== state.fixed) { v.goal = halfG; state.viewFixed = state.fixed; }
   else if (state.fixed) v.goal = halfG;
   else if (track || halfT > v.goal || halfT < VIEW_SHRINK_FRAC * v.goal) v.goal = halfT;
   v.half = approach(v.half, v.goal, dt, VIEW_TAU_S);
@@ -891,7 +892,7 @@ const detSlider = createSlider(document.getElementById("det-slider"), {
   format: (D) => `<span class="bprefix">\u0394/2\u03c0 = </span><span class="pval">${signed(D)} GHz</span>`,
   ariaLabel: "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)",
   onChange: (D) => { state.D.target = D; wake(); },
-  onInput: () => { stopGlide(); tutorialEvent("det"); },
+  onInput: () => { stopGlide(); zoomAuto(); tutorialEvent("det"); },
 });
 const betaSlider = createSlider(document.getElementById("beta-slider"), {
   vertical: true,
@@ -902,7 +903,7 @@ const betaSlider = createSlider(document.getElementById("beta-slider"), {
   format: (b) => `<span class="pval">${b.toFixed(2)} rad</span>`,
   ariaLabel: "Modulation depth beta, radians",
   onChange: (b) => { state.beta.target = b; wake(); },
-  onInput: () => { stopGlide(); tutorialEvent("beta"); },
+  onInput: () => { stopGlide(); zoomAuto(); tutorialEvent("beta"); },
 });
 // --- layouts: desktop / phone (one screen; sliders in a bottom dock, settings in a sheet) ---
 const narrowMQ = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`);
@@ -1030,7 +1031,7 @@ function setPull(off, animate) {
 document.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType !== "touch" || !phoneLocked() || pull) return;
   const t = ev.target;
-  if (t.closest && t.closest(".scrub, .dock, .sheet, .sheet-backdrop, button, .coach")) return;
+  if (t.closest && t.closest(".scrub, .dock, .sheet, .sheet-backdrop, button, .coach, .ph-zoom")) return;
   if (svgPh.contains(t) && scanPhasor(ev.clientX, ev.clientY) !== undefined) return;   // phasor picking
   pull = { id: ev.pointerId, y0: ev.clientY, off: 0 };
 });
@@ -1086,6 +1087,7 @@ const fixToggle = document.getElementById("fix-axes");
 fixToggle.setAttribute("aria-checked", String(state.fixed));
 fixToggle.addEventListener("click", () => {
   state.fixed = !state.fixed;
+  zoomAuto();
   fixToggle.setAttribute("aria-checked", String(state.fixed));
   tutorialEvent("fix");
   wake();
@@ -1107,6 +1109,7 @@ function setHarmonic(k) {
   state.morph = { snap, t: 0 };
   state.alpha = new Map([...state.alpha].filter(([n]) => snap.has(n)));
   state.k = k;
+  zoomAuto();
   [...picker.children].forEach((b, i) => b.setAttribute("aria-checked", HARMONICS[i] === k ? "true" : "false"));
   labelOptButton();
   wake();
@@ -1243,8 +1246,16 @@ function render() {
   renderZoomSel(sc.ph);
 }
 
-// phone zoom selector: built once; the glass marker is moved (CSS transition) when the level changes
+// phone zoom selector: built once; the glass marker is moved (CSS transition) when the level changes.
+// Tapping a level zooms the plot there until any parameter changes (zoomAuto), then it auto-selects again.
 const zoomSelEl = document.getElementById("ph-zoom");
+function zoomAuto() { if (state.zoomPick != null) { state.zoomPick = null; wake(); } }
+zoomSelEl.addEventListener("click", (e) => {
+  const c = e.target.closest && e.target.closest(".zl");
+  if (!c) return;
+  state.zoomPick = PHONE_PH_LEVELS[+c.dataset.i];
+  wake();
+});
 let zoomSelIdx = null;
 function renderZoomSel(ph) {
   if (layoutMode() !== "portrait") return;
@@ -1385,6 +1396,7 @@ function setParam(key, v) {
   v = v === P.init ? v : +clamp(v, P.min, P.max).toPrecision(3);
   if (v === P.value) return;
   P.value = v;
+  zoomAuto();
   tutorialEvent(key);                              // "qi" or "ratio"
   const el = paramsEl.querySelector(`[data-param="${key}"]`);
   setFlip(el.querySelector(".flipdisp"), P.led(v), true);
@@ -1587,6 +1599,7 @@ function labelOptButton() { optButton.innerHTML = `Maximize |<i>D</i><sub>${stat
 labelOptButton();
 optButton.title = "Find the detuning and \u03b2 that maximize |D_k| for the current Qi, Qi/Qe and harmonic, and slide there";
 optButton.addEventListener("click", () => {
+  zoomAuto();
   tutorialEvent("opt");
   const o = findOptimum(state.k);
   glideTo(o.D, o.beta);

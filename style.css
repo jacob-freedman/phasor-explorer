@@ -503,6 +503,7 @@ html[data-layout="portrait"] .ph-zoom .k { font-size: 12px; color: var(--muted);
   transition: color var(--zglass-ms, 520ms) ease;
 }
 .ph-zoom .zl.on { color: var(--ink); font-weight: 500; }
+.ph-zoom .zl { pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }   /* tap to pick a level */
 .ph-zoom .zglass {
   position: absolute;
   left: 0;
