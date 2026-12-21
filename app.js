@@ -61,6 +61,7 @@ const OPT_GRID_BETA_STEP = 0.05;
 const TUTORIAL_ON = true;            // show the slider tips on a first visit
 const TUTORIAL_ONCE = true;          // remember (localStorage) that the tips were seen
 const TUTORIAL_DELAY_S = 0.5;        // tips appear this long after load
+const TUTORIAL_SPOT_PAD_PX = 6;      // margin around the phasor axes left undimmed in the phasor step
 
 // --- Phasor panel -------------------------------------------------------------------
 const HOVER_DIM_ALPHA = 0.25;        // hovering a phasor dims the other arrows and comb lines to this
@@ -1358,7 +1359,7 @@ function setParam(key, v) {
   v = v === P.init ? v : +clamp(v, P.min, P.max).toPrecision(3);
   if (v === P.value) return;
   P.value = v;
-  tutorialEvent("q");
+  tutorialEvent(key);                              // "qi" or "ratio"
   const el = paramsEl.querySelector(`[data-param="${key}"]`);
   setFlip(el.querySelector(".flipdisp"), P.led(v), true);
   el.setAttribute("aria-valuenow", String(v));
@@ -1572,12 +1573,17 @@ optButton.addEventListener("click", () => {
 const TUTORIAL_KEY = "phasor-explorer-tips-seen";
 // One bubble at a time with Next / Done; a step also advances when its control is used.
 // step: { target(), side, text(), pulse() -> elements to pulse, on: control kinds that advance it }
+// on-screen rectangle of the phasor axes (for the tutorial's spotlight)
+function phasorAxesRect() {
+  const ctm = svgPh.getScreenCTM();
+  if (!ctm) return svgPh.getBoundingClientRect();
+  const p0 = new DOMPoint(PH.L, PH.T).matrixTransform(ctm);
+  const p1 = new DOMPoint(PH.L + PH.S, PH.T + PH.S).matrixTransform(ctm);
+  return { left: p0.x, top: p0.y, width: p1.x - p0.x, height: p1.y - p0.y };
+}
 function tutorialSteps() {
   const mode = layoutMode(), touch = coarseMQ.matches, phone = mode === "portrait";
-  const q = () => document.querySelector('[data-param="qi"] .flipdisp');
-  const qText = touch
-    ? `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Drag a digit up or down to change it.`
-    : `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Scroll over a digit to change it, drag for big moves, double-click to reset.`;
+  const flip = (key) => () => document.querySelector(`[data-param="${key}"] .flipdisp`);
   const steps = [];
   if (phone) {
     steps.push({ target: () => document.getElementById("dock"), side: "above", on: ["det", "beta"],
@@ -1589,21 +1595,27 @@ function tutorialSteps() {
     steps.push({ target: () => betaSlider.thumb, side: "right", on: ["beta"],
       text: () => `Drag to set the phase-modulation depth (\u03b2).` });
   }
-  steps.push({ target: q, side: "below", on: ["q"], text: () => qText });
-  steps.push({ target: () => optButton, side: phone ? "below" : "above", on: ["opt"],
-    text: () => `Find the \u0394 and \u03b2 that give the strongest beat at the chosen harmonic k, and glide there.` });
-  steps.push({ target: () => svgPh, side: phone ? "above" : "left", on: ["hover"],
+  steps.push({ target: flip("qi"), side: "below", on: ["qi"],
     text: () => touch || phone
-      ? `Each arrow is the beat between two comb lines. Put a finger on this plot and slide left to right to light them up one by one, red to blue; the pair shows on the comb plot.`
-      : `Each arrow is the beat between two comb lines. Hover over one to see its pair on the comb plot.` });
+      ? `Drag these digits to set the ring's intrinsic quality factor.`
+      : `Scroll over or drag these digits to set the ring's intrinsic quality factor. Double-click to reset.` });
+  steps.push({ target: flip("ratio"), side: "below", on: ["ratio"],
+    text: () => `Set the degree of over-coupling here.` });
+  steps.push({ target: () => optButton, side: phone ? "below" : "above", on: ["opt"],
+    text: () => `Press this button to go to the \u0394 and \u03b2 that maximize amplitude modulation at the chosen harmonic.` });
+  steps.push({ target: () => svgPh, side: phone ? "above" : "left", on: ["hover"],
+    spot: phasorAxesRect, pulse: () => [],
+    text: () => touch || phone
+      ? `Each phasor is the beatnote between a pair of comb lines. Drag your finger from left to right across this plot to indicate which beatnote pairs they are.`
+      : `Each phasor is the beatnote between a pair of comb lines. Hover over a phasor to indicate which pair of comb lines it comes from.` });
   if (phone) {
     steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],
-      text: () => `In here: the detected harmonic k, fixed axes, dark mode and these tips.` });
+      text: () => `Control the AM harmonic and other settings in this menu.` });
   } else {
     steps.push({ target: () => picker, side: "below", on: ["k"],
-      text: () => `Choose the harmonic k: the beat at k times the modulation frequency.` });
+      text: () => `Control the AM harmonic here.` });
     steps.push({ target: () => fixToggle, side: "below", on: ["fix", "theme"],
-      text: () => `Fix the axes at \u00b11, or let them follow the settings. Dark mode sits next to it; the ? button replays these tips.` });
+      text: () => `Fix the phasor axes at \u00b11 or let them follow the settings, and switch dark mode next to it. The ? button replays these tips.` });
   }
   return steps;
 }
@@ -1611,6 +1623,11 @@ let tips = [];                                    // the bubble on screen (0 or 
 let tutorial = null;                              // { steps, i, pending }
 function placeTips() {
   for (const t of tips) {
+    if (t.spotEl) {
+      const r = t.spot(), pad = TUTORIAL_SPOT_PAD_PX;
+      Object.assign(t.spotEl.style, { left: `${r.left - pad}px`, top: `${r.top - pad}px`,
+        width: `${r.width + 2 * pad}px`, height: `${r.height + 2 * pad}px` });
+    }
     const r = t.target.getBoundingClientRect();
     const w = t.el.offsetWidth, vw = window.innerWidth, pad = 10;
     const cx = r.left + r.width / 2;
@@ -1634,6 +1651,7 @@ function clearTip() {
     el.classList.remove("show");
     for (const p of t.pulse) p.classList.remove("coach-pulse");
     setTimeout(() => el.remove(), 250);
+    if (t.spotEl) { const sp = t.spotEl; sp.classList.remove("show"); setTimeout(() => sp.remove(), 250); }
   }
   tips = [];
 }
@@ -1657,7 +1675,12 @@ function showStep(i) {
       <button type="button" class="coach-ok">${last ? "Done" : "Next"}</button></div>`;
   document.body.appendChild(el);
   const target = st.target();
-  const t = { el, target, side: st.side, pulse: st.pulse ? st.pulse() : [target] };
+  const t = { el, target, side: st.side, pulse: st.pulse ? st.pulse() : [target], spot: st.spot || null, spotEl: null };
+  if (t.spot) {                                 // dim everything but this rectangle
+    t.spotEl = document.createElement("div");
+    t.spotEl.className = "coach-spot";
+    document.body.appendChild(t.spotEl);
+  }
   tips = [t];
   el.querySelector(".coach-ok").addEventListener("click", () => nextStep());
   el.querySelector(".coach-skip")?.addEventListener("click", () => dismissTutorial());
@@ -1668,6 +1691,7 @@ function showStep(i) {
   placeTips();
   void el.offsetWidth;                          // commit the hidden state so the fade-in runs
   el.classList.add("show");
+  if (t.spotEl) t.spotEl.classList.add("show");
   for (const p of t.pulse) p.classList.add("coach-pulse");
 }
 function nextStep() {

@@ -629,3 +629,15 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
 .ptr.spin { transform: translate(-50%, 10px) !important; }
 .ptr.spin svg { animation: ptr-spin 0.7s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
+
+/* tutorial spotlight: everything outside this box is dimmed (app.js positions it) */
+.coach-spot {
+  position: fixed;
+  z-index: 48;                 /* above the dock (40), below the tip bubble (50) */
+  border-radius: 8px;
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.62);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+.coach-spot.show { opacity: 1; }
