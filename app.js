@@ -623,7 +623,7 @@ function renderSpectrum(sc, pub, id, hv = null) {
   if (hv && !pub) {
     const topBar = sc.lines.reduce((mx, ln) => (ln.alpha > 0.05 ? Math.max(mx, ln.J2) : mx), 0);
     const level = Math.max(comb.top + 4, ys(comb, topBar) - HOVER_BRACKET_GAP_PX);
-    for (const h of hv.combList) {
+    for (const [hi, h] of hv.combList.entries()) {
       const rise = easeInOutCubic(clamp(h.p / HOVER_RISE_FRAC, 0, 1));
       const draw = easeInOutCubic(clamp((h.p - HOVER_RISE_FRAC) / (1 - HOVER_RISE_FRAC), 0, 1));
       const xl = xs(h.m * F_MOD_GHZ), xr = xs(h.n * F_MOD_GHZ);      // lower (red) and upper line
@@ -640,11 +640,14 @@ function renderSpectrum(sc, pub, id, hv = null) {
         }
       }
       if (draw > 0.001) {
-        // two halves drawn from the centre outward, each ending in a rounded corner turning down
-        const cx = (xl + xr) / 2;
+        // two halves drawn from the centre outward, each ending in a rounded corner turning down;
+        // the stroke runs continuously from the lower line's colour to the upper line's colour
+        const cx = (xl + xr) / 2, gid = `${id}-brg-${hi}`;
+        g2 += `<defs><linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${r2(xl)}" y1="0" x2="${r2(xr)}" y2="0">` +
+              `<stop offset="0" stop-color="${lineColor(h.m)}"/><stop offset="1" stop-color="${lineColor(h.n)}"/></linearGradient></defs>`;
         const half = (xe, sgn) =>
           `<path d="M${r2(cx)},${r2(level)} L${r2(xe - sgn * r)},${r2(level)} Q${r2(xe)},${r2(level)} ${r2(xe)},${r2(level + r)}" ` +
-          `pathLength="1" stroke-dasharray="${r2(draw)} 1" fill="none" stroke="${h.color}" ` +
+          `pathLength="1" stroke-dasharray="${r2(draw)} 1" fill="none" stroke="url(#${gid})" ` +
           `stroke-width="${HOVER_BRACKET_LW}" stroke-linecap="round" stroke-linejoin="round"/>`;
         g2 += half(xl, -1) + half(xr, 1);
       }
