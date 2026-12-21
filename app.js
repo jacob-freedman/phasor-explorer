@@ -1176,6 +1176,7 @@ function hoverInfo(sc) {
 }
 
 function setHover(n) {
+  if (n == null && state.hoverPin != null) n = state.hoverPin;   // tutorial demo: never back to none
   if (n === state.hoverN) return;
   state.hoverN = n;
   if (n != null) tutorialEvent("hover");
@@ -1596,6 +1597,7 @@ function demoSelectPhasor() {
   const len = (a) => Math.hypot(a.p1[0] - a.p0[0], a.p1[1] - a.p0[1]);
   const a = arrows.reduce((m, x) => (len(x) > len(m) ? x : m));
   state.hoverN = a.n;                             // set directly: not a user action, so no tutorial event
+  state.hoverPin = a.n;                           // ... and kept until the step ends (setHover)
   wake();
 }
 function tutorialSteps() {
@@ -1629,7 +1631,7 @@ function tutorialSteps() {
   steps.push({ target: () => (phone ? { getBoundingClientRect: combAxesRect } : svgPh), side: phone ? "below" : "left",
     caret: phone ? "above" : null, on: [],
     spot: () => [phasorAxesRect(), combAxesRect()], pulse: () => [],
-    onShow: demoSelectPhasor, onHide: () => { if (!touchPick) setHover(null); },
+    onShow: demoSelectPhasor, onHide: () => { state.hoverPin = null; if (!touchPick) setHover(null); },
     text: () => touch || phone
       ? `Drag your finger from left to right across the phasor plot to indicate which beatnote pairs they are.`
       : `Hover over a phasor to indicate which pair of comb lines it comes from.` });
