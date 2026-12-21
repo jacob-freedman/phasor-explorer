@@ -95,12 +95,15 @@ const PHASOR_XLIM = null;            // [min, max] to fix the view, or null = au
 const PHASOR_YLIM = null;
 const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load (desktop)
 const PHONE_FIXED_LIMITS_INIT = false; // ... and on a phone: axes track the current settings
-// Phone, axes not fixed: the limits follow the plot continuously (no zoom-in hysteresis).
-// Phasor plane: square, centred on the chain, half-width = PHONE_TRACK_PAD x the chain's larger
-// half-extent (the origin is always included). Comb: ymax = PHONE_TRACK_PAD x the largest power.
+// Phone, axes not fixed. Comb: ymax follows PHONE_TRACK_PAD x the largest line power.
+// Phasor plane: centred on the origin, half-width one of PHONE_PH_LEVELS. It steps out a level
+// once the chain reaches PHONE_PH_OUT_FRAC of the current half-width, and back in only once the
+// chain fits inside PHONE_PH_IN_FRAC of the smaller one (hysteresis: no flicker at a threshold).
 const PHONE_TRACK_PAD = 1.1;
-const PHONE_TRACK_MIN_HALF = 0.02;   // smallest phasor half-width (|D| units), e.g. at beta = 0
 const PHONE_TRACK_MIN_YMAX = 0.02;   // smallest comb ymax (fraction of P0)
+const PHONE_PH_LEVELS = [0.1, 0.25, 0.5, 1.0];   // |D| units; |D_k| <= 1 so 1.0 always holds it
+const PHONE_PH_OUT_FRAC = 0.9;
+const PHONE_PH_IN_FRAC = 0.8;
 const FIXED_PHASOR_HALF = 1.0;       // fixed phasor view: Re, Im in [-1, 1] (chain can never leave it)
 const FIXED_COMB_YLIM = [0, 1.1];      // fixed line-power axis
 
@@ -181,8 +184,8 @@ const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover
 // one screen, top to bottom: Maximize + Q displays, spectrum, phasor plot (full width), sliders
 // in a bottom dock; settings in a pull-up sheet. On the phone the |t|^2 and phase panels are
 // short, tick labels are smaller (TICK_PX), the phasor tick labels sit inside the axes (INSIDE),
-// |D_k| and arg D_k sit under the axes either side of the Re label, and the heights of both
-// plots are fitted to the screen (fitPhone).
+// |D_k| and arg D_k sit in a column right of the (left-aligned) phasor axes, and the heights
+// of both plots are fitted to the screen (fitPhone).
 // (T2H = 0 would draw |t|^2 on the comb axes instead of in its own panel.)
 const MOBILE_MAX_WIDTH_PX = 760;     // phone layout at or below this window width
 const GEOM = {
@@ -190,11 +193,11 @@ const GEOM = {
               ph: { W: 600, H: 600, L: 92, T: 22, S: 488, INSIDE: false, TICK_PX: 15 } },
   // phone phasor: L0/R0 = side margins, B0 = room under the axes; H, S and L are set by fitPhone
   portrait: { spec: { W: 400, H: 260, B: 46, T2H: 38, ARGH: 38, GAP: 12, TICK_PX: 12.5, XLAB_DY: 5 },
-              ph: { W: 400, H: 300, L: 30, T: 6, S: 268, L0: 30, R0: 6, B0: 26, INSIDE: true, TICK_PX: 12.5 } },
+              ph: { W: 400, H: 300, L: 24, T: 6, S: 268, L0: 24, R0: 4, B0: 26, RDW: 54, INSIDE: true, TICK_PX: 12.5 } },
 };
 const PHONE_SPEC_H_RANGE = [250, 470]; // limits on the fitted spectrum height (viewBox units)
 const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than this (viewBox units)
-const RD_LABEL_PX = 12.5, RD_VALUE_PX = 16;   // phone: |D_k|, arg D_k under the phasor axes
+const RD_LABEL_PX = 11.5, RD_VALUE_PX = 14;   // phone: |D_k|, arg D_k beside the phasor axes (RDW wide)
 const INSIDE_LABEL_FADE_PX = [10, 22];  // phone phasor plot: an inside tick label is hidden when a
                                         // phasor passes within the first distance of it, fully
                                         // shown beyond the second (viewBox units, from its centre)
@@ -414,10 +417,18 @@ function update(dt) {
   if (SHOW_RESULTANT) { xmin = Math.min(xmin, Bp[0]); xmax = Math.max(xmax, Bp[0]);
                         ymin = Math.min(ymin, Bp[1]); ymax = Math.max(ymax, Bp[1]); }
   const track = document.documentElement.dataset.layout === "portrait";   // phone: tight tracking
-  const halfT = track
-    ? Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * PHONE_TRACK_PAD, PHONE_TRACK_MIN_HALF)
-    : Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * (1 + 2 * PHASOR_PAD_FRAC), 1e-6);
-  const cxT = (xmin + xmax) / 2, cyT = (ymin + ymax) / 2;
+  let halfT;
+  if (track) {                                  // phone: discrete origin-centred levels
+    const ext = Math.max(-xmin, xmax, -ymin, ymax), lv = PHONE_PH_LEVELS;
+    let i = clamp(state.phLevel ?? 0, 0, lv.length - 1);
+    while (i < lv.length - 1 && ext > PHONE_PH_OUT_FRAC * lv[i]) i++;
+    while (i > 0 && ext < PHONE_PH_IN_FRAC * lv[i - 1]) i--;
+    state.phLevel = i;
+    halfT = lv[i];
+  } else {
+    halfT = Math.max(Math.max(xmax - xmin, ymax - ymin) / 2 * (1 + 2 * PHASOR_PAD_FRAC), 1e-6);
+  }
+  const cxT = track ? 0 : (xmin + xmax) / 2, cyT = track ? 0 : (ymin + ymax) / 2;
   // fixed mode: centre on the origin, half-width FIXED_PHASOR_HALF
   const cxG = state.fixed ? 0 : cxT, cyG = state.fixed ? 0 : cyT;
   const halfG = state.fixed ? FIXED_PHASOR_HALF : halfT;
@@ -735,7 +746,7 @@ function renderPhasor(sc, pub, id, hv = null) {
       if (yy < y1px - 4) layers.frame += text(PH.L - 9, yy + 5, fmtTick(v, step), "end");
       continue;
     }
-    if (yy - PH.T < edge || y1px - yy < edge) continue;
+    if (yy - PH.T < edge || y1px - yy < 2.6 * tp) continue;   // bottom: leave room for the x labels
     const lx = PH.L + TICK_LEN + 6, lab = fmtTick(v, step);
     const a = labelAlpha(lx + 0.28 * tp * lab.length, yy);
     if (a > 0.01) layers.frame += text(lx, yy + 0.35 * tp, lab, "start", `opacity="${r2(a)}" ${halo}`, tp);
@@ -772,12 +783,12 @@ function renderPhasor(sc, pub, id, hv = null) {
   layers.frame += axesFrame(PH.L, PH.T, PH.S, PH.S);
   if (!pub) {
     const lab = `<tspan font-style="italic">D</tspan>${SUB(sc.k, "")}`;
-    if (inPlotReadout) {                 // under the axes: |D_k| at the left end, arg D_k at the right
-      const lk = `<tspan font-size="${RD_LABEL_PX}" fill-opacity="0.75">`;
-      const val = (v) => `<tspan font-size="${RD_VALUE_PX}" font-weight="600">${v}</tspan>`;
-      const style = `style="font-variant-numeric: tabular-nums"`, yb = y1px + 19;
-      layers.frame += text(PH.L, yb, `${lk}|<tspan font-style="italic">D</tspan>${SUB(sc.k, "|")}\u2002</tspan>${val(sc.rd.absB.toFixed(3))}`, "start", style);
-      layers.frame += text(PH.L + PH.S, yb, `${lk}arg <tspan font-style="italic">D</tspan>${SUB(sc.k, "")}\u2002</tspan>${val(sc.rd.arg)}`, "end", style);
+    if (inPlotReadout) {                 // column right of the axes: label over value
+      const x = PH.L + PH.S + 7, it = `<tspan font-style="italic">D</tspan>`;
+      const lab = (y, s) => text(x, y, s, "start", `fill-opacity="0.75"`, RD_LABEL_PX);
+      const val = (y, v) => text(x, y, v, "start", `font-weight="600" style="font-variant-numeric: tabular-nums"`, RD_VALUE_PX);
+      layers.frame += lab(PH.T + 12, `|${it}${SUB(sc.k, "|")}`) + val(PH.T + 30, sc.rd.absB.toFixed(3));
+      layers.frame += lab(PH.T + 54, `arg ${it}${SUB(sc.k, "")}`) + val(PH.T + 72, sc.rd.arg);
     }
     if (PH.INSIDE) {                     // axis names right against the axes
       layers.frame += text(PH.L + PH.S / 2, y1px + 18, `Re ${lab}`);
@@ -942,14 +953,14 @@ function fitPhone() {
   const wpx = svgSpec.parentElement.clientWidth || stage.clientWidth;
   const availU = ((window.innerHeight - used) * SPEC.W) / wpx;      // both plots share width W
   const g = GEOM.portrait.ph;
-  const sFull = PH.W - g.L0 - g.R0;
+  const sFull = PH.W - g.L0 - g.R0 - g.RDW;                         // room left for the readout column
   const phH = Math.round(clamp(availU - PHONE_SPEC_H_RANGE[0], PHONE_PH_MIN_H, PH.T + sFull + g.B0));
   const specH = Math.round(clamp(availU - phH, PHONE_SPEC_H_RANGE[0], PHONE_SPEC_H_RANGE[1]));
   const changed = specH !== SPEC.H || phH !== PH.H;
   if (changed) {
     SPEC.H = specH; deriveSpec();
     PH.H = phH; PH.S = phH - PH.T - g.B0;
-    PH.L = g.L0 + (sFull - PH.S) / 2;                                   // centre the square axes
+    PH.L = g.L0;
     setViewBoxes();
   }
   sizePhoneSvg(svgSpec, SPEC); sizePhoneSvg(svgPh, PH);
