@@ -1115,7 +1115,11 @@ function renderScore(m) {
   const zero = !(m.sumAbs > 0) || absB < ZERO_TOL_REL * m.sumAbs;
   const deg = Math.atan2(m.B[1], m.B[0]) * 180 / Math.PI;
   const absS = absB.toFixed(3);
-  const argS = zero ? "\u2014" : minus(deg.toFixed(SCORE_ARG_DECIMALS[mode]));
+  // arg D_k always has the same number of cards (room for "-180" plus any decimals), padded with
+  // blank cards on the left, so the display never changes width
+  const dec = SCORE_ARG_DECIMALS[mode], width = 4 + (dec ? dec + 1 : 0);
+  const argS = (zero ? (dec ? "\u2014." + "\u2014".repeat(dec) : "\u2014")
+                     : minus(deg.toFixed(dec))).padStart(width, " ");
   if (scoreK !== m.k || scoreHost !== host) {
     if (scoreHost && scoreHost !== host) scoreHost.innerHTML = "";
     scoreK = m.k; scoreHost = host;
