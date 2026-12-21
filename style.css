@@ -519,6 +519,17 @@ html[data-layout="portrait"] .ph-zoom .k { font-size: 12px; color: var(--muted);
   -webkit-backdrop-filter: blur(6px) saturate(1.4);
   backdrop-filter: blur(6px) saturate(1.4);
 }
+/* locked (double tap): pale red glass, auto-zoom off */
+.ph-zoom .zglass { transition: transform var(--zglass-ms, 520ms) cubic-bezier(0.34, 1.45, 0.5, 1), background 250ms ease, border-color 250ms ease; }
+.ph-zoom .zglass.locked {
+  background: linear-gradient(180deg, rgba(255, 140, 140, 0.55), rgba(255, 110, 110, 0.25));
+  border-color: rgba(255, 150, 150, 0.85);
+}
+html[data-theme="dark"] .ph-zoom .zglass.locked {
+  background: linear-gradient(180deg, rgba(255, 120, 120, 0.34), rgba(255, 100, 100, 0.14));
+  border-color: rgba(255, 140, 140, 0.5);
+}
+.ph-zoom .zl { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 html[data-theme="dark"] .ph-zoom .zglass {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
   border-color: rgba(255, 255, 255, 0.22);

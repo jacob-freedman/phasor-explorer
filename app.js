@@ -219,6 +219,7 @@ const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than 
 const ZOOM_GRID_COLS = 2;              // levels per row
 const ZOOM_SIG_FIGS = 3;               // 1.00x, 1.54x, 4.00x, 10.0x
 const ZOOM_GLASS_MS = 520;             // slide time of the glass marker (CSS transition)
+const ZOOM_DOUBLE_TAP_MS = 350;        // two taps on a level within this time lock/unlock the zoom
 const SCORE_MIN_INTERVAL_MS = 120;    // score cards change at most this often (no flicker while dragging)
 const SCORE_ARG_DECIMALS = { portrait: 0, desktop: 1 };   // arg D_k score card (whole degrees fit the phone column)
 
@@ -1263,12 +1264,27 @@ function render() {
 
 // phone zoom selector: built once; the glass marker is moved (CSS transition) when the level changes.
 // Tapping a level zooms the plot there until any parameter changes (zoomAuto), then it auto-selects again.
+// Double-tapping a level locks it (glass turns pale red): auto-zoom is off, parameter changes keep the
+// level, a single tap moves the lock to another level, and a second double tap unlocks.
 const zoomSelEl = document.getElementById("ph-zoom");
-function zoomAuto() { if (state.zoomPick != null) { state.zoomPick = null; wake(); } }
+let zoomLastTap = { t: -1e9, i: null };
+function zoomAuto() { if (state.zoomPick != null && !state.zoomLock) { state.zoomPick = null; wake(); } }
+function setZoomLock(on) {
+  state.zoomLock = on;
+  zoomSelEl.querySelector(".zglass")?.classList.toggle("locked", on);
+  zoomSelEl.classList.toggle("locked", on);
+}
 zoomSelEl.addEventListener("click", (e) => {
   const c = e.target.closest && e.target.closest(".zl");
   if (!c) return;
-  state.zoomPick = PHONE_PH_LEVELS[+c.dataset.i];
+  const i = +c.dataset.i, now = performance.now();
+  const dbl = now - zoomLastTap.t < ZOOM_DOUBLE_TAP_MS && zoomLastTap.i === i;
+  zoomLastTap = dbl ? { t: -1e9, i: null } : { t: now, i };   // a third tap starts a new pair
+  state.zoomPick = PHONE_PH_LEVELS[i];
+  if (dbl) {
+    setZoomLock(!state.zoomLock);
+    if (!state.zoomLock) state.zoomPick = null;              // unlocked: back to auto at once
+  }
   wake();
 });
 let zoomSelIdx = null;
