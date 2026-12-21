@@ -95,7 +95,7 @@ const PHASOR_XLIM = null;            // [min, max] to fix the view, or null = au
 const PHASOR_YLIM = null;
 const FIXED_LIMITS_INIT = true;      // "Fix axes" toggle state at load (desktop)
 const PHONE_FIXED_LIMITS_INIT = false; // ... and on a phone: axes track the current settings
-// Axes not fixed (phone and desktop). Comb: ymax follows COMB_TRACK_PAD x the largest line power.
+// Comb (phone and desktop): ymax follows COMB_TRACK_PAD x the largest line power.
 // Phone only:
 // Phasor plane: centred on the origin, half-width one of PHONE_PH_LEVELS. It steps out a level
 // once the chain reaches PHONE_PH_OUT_FRAC of the current half-width, and back in only once the
@@ -106,7 +106,9 @@ const PHONE_PH_LEVELS = [0.1, 0.25, 0.5, 1.0];   // |D| units; |D_k| <= 1 so 1.0
 const PHONE_PH_OUT_FRAC = 0.9;
 const PHONE_PH_IN_FRAC = 0.8;
 const FIXED_PHASOR_HALF = 1.0;       // fixed phasor view: Re, Im in [-1, 1] (chain can never leave it)
-const FIXED_COMB_YLIM = [0, 1.1];      // fixed line-power axis
+const FIXED_COMB_YLIM = [0, 1.1];      // fixed line-power axis (used only if COMB_FOLLOWS_FIX)
+const COMB_FOLLOWS_FIX = false;        // false: "Fix axes" fixes only the phasor plane and the comb
+                                       // plot always tracks (COMB_TRACK_PAD); true: it fixes both
 
 // --- Spectrum panel -----------------------------------------------------------------
 const SPEC_MIN_POWER = 1e-4;         // show comb lines with |J_n|^2 above this
@@ -475,13 +477,14 @@ function update(dt) {
     J2max = Math.max(J2max, J2);
     if (a > 0.004) lines.push({ n, f, J2, c2, alpha: a });
   }
-  const yTgt = state.fixed ? FIXED_COMB_YLIM[1] : Math.max(COMB_TRACK_MIN_YMAX, COMB_TRACK_PAD * J2max);
+  const combFixed = COMB_FOLLOWS_FIX && state.fixed;
+  const yTgt = combFixed ? FIXED_COMB_YLIM[1] : Math.max(COMB_TRACK_MIN_YMAX, COMB_TRACK_PAD * J2max);
   state.ymax = state.ymax == null ? yTgt : approach(state.ymax, yTgt, dt, VIEW_TAU_S);
   if (Math.abs(state.ymax - yTgt) > 1e-4) busy = true;
 
   state.scene = {
     spec: { D: m.D, lines, ymax: SPEC_YLIM ? SPEC_YLIM[1] : state.ymax,
-            ymin: SPEC_YLIM ? SPEC_YLIM[0] : state.fixed ? FIXED_COMB_YLIM[0] : 0 },
+            ymin: SPEC_YLIM ? SPEC_YLIM[0] : combFixed ? FIXED_COMB_YLIM[0] : 0 },
     ph: { view, arrows, Bp, half: state.view.goal, showResultant: SHOW_RESULTANT && m.sumAbs > 0 &&
           Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k },
     model: m,
@@ -1017,7 +1020,7 @@ function applyTheme(name) {
   if (state.scene) render();
 }
 const darkToggle = document.getElementById("dark-mode");
-darkToggle.addEventListener("click", () => applyTheme(TH === THEMES.dark ? "light" : "dark"));
+darkToggle.addEventListener("click", () => { applyTheme(TH === THEMES.dark ? "light" : "dark"); tutorialEvent("theme"); });
 applyTheme(THEME_INIT);
 
 const fixToggle = document.getElementById("fix-axes");
@@ -1025,6 +1028,7 @@ fixToggle.setAttribute("aria-checked", String(state.fixed));
 fixToggle.addEventListener("click", () => {
   state.fixed = !state.fixed;
   fixToggle.setAttribute("aria-checked", String(state.fixed));
+  tutorialEvent("fix");
   wake();
 });
 
@@ -1035,7 +1039,7 @@ for (const k of HARMONICS) {
   btn.setAttribute("role", "radio");
   btn.setAttribute("aria-checked", k === state.k ? "true" : "false");
   btn.innerHTML = `<i>k</i> = ${k}`;
-  btn.addEventListener("click", () => setHarmonic(k));
+  btn.addEventListener("click", () => { setHarmonic(k); tutorialEvent("k"); });
   picker.appendChild(btn);
 }
 function setHarmonic(k) {
@@ -1109,6 +1113,7 @@ function hoverInfo(sc) {
 function setHover(n) {
   if (n === state.hoverN) return;
   state.hoverN = n;
+  if (n != null) tutorialEvent("hover");
   wake();
 }
 svgPh.addEventListener("pointermove", (ev) => {
@@ -1117,39 +1122,28 @@ svgPh.addEventListener("pointermove", (ev) => {
   setHover(t ? +t.dataset.n : null);
 });
 svgPh.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "touch") setHover(null); });
-// touch: put a finger anywhere on the phasor axes and the nearest phasor is highlighted; slide
-// to move between phasors. The highlight stays after lifting; tapping the same phasor again, or
-// anywhere off the axes, clears it.
+// touch: put a finger anywhere on the phasor axes and slide left to right to scan through the
+// phasors from red (lowest n) to blue (highest n): the axes are split into equal vertical strips,
+// one per drawn phasor, whatever the phasors' positions. The highlight stays after lifting;
+// tapping the same strip again, or anywhere off the axes, clears it.
 const TOUCH_AXES_SLOP = 14;            // viewBox units around the axes that still count as on them
 const TOUCH_MOVE_PX = 8;               // finger travel (px) that turns a tap into a slide
-function distToSegment(p, a, b) {
-  const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
-  const t = L2 > 0 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2, 0, 1) : 0;
-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
-}
-// nearest phasor to a touch point: its n, null if none is drawn, undefined if off the axes
-function nearestPhasor(clientX, clientY) {
+// phasor picked by a touch point: its n, null if none is drawn, undefined if off the axes
+function scanPhasor(clientX, clientY) {
   const ctm = svgPh.getScreenCTM();
   if (!ctm || !state.scene) return undefined;
   const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
   const s = TOUCH_AXES_SLOP;
   if (p.x < PH.L - s || p.x > PH.L + PH.S + s || p.y < PH.T - s || p.y > PH.T + PH.S + s) return undefined;
-  const { view, arrows } = state.scene.ph;
-  const X = (x) => PH.L + (x - view.x0) * view.scale, Y = (y) => PH.T + (view.y1 - y) * view.scale;
-  let best = null, bd = Infinity;
-  for (const a of arrows) {
-    if (a.alpha < 0.05) continue;
-    const q1 = [X(a.p1[0]) + a.off[0], Y(a.p1[1]) + a.off[1]];
-    const q0 = a.headDir ? q1 : [X(a.p0[0]) + a.off[0], Y(a.p0[1]) + a.off[1]];
-    const d = distToSegment([p.x, p.y], q0, q1);
-    if (d < bd) { bd = d; best = a.n; }
-  }
-  return best;
+  const ns = [...new Set(state.scene.ph.arrows.filter((a) => a.alpha >= 0.05).map((a) => a.n))].sort((x, y) => x - y);
+  if (!ns.length) return null;
+  const f = clamp((p.x - PH.L) / PH.S, 0, 0.999999);
+  return ns[Math.floor(f * ns.length)];
 }
 let touchPick = null;                  // { id, x, y, n0, prev, moved } while a finger is down on the axes
 svgPh.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType !== "touch") return;
-  const n = nearestPhasor(ev.clientX, ev.clientY);
+  const n = scanPhasor(ev.clientX, ev.clientY);
   if (n === undefined) return;                       // off the axes: the document handler clears
   ev.preventDefault();
   try { svgPh.setPointerCapture(ev.pointerId); } catch (e) { /* keep going without capture */ }
@@ -1159,7 +1153,7 @@ svgPh.addEventListener("pointerdown", (ev) => {
 svgPh.addEventListener("pointermove", (ev) => {
   if (!touchPick || ev.pointerId !== touchPick.id) return;
   if (Math.hypot(ev.clientX - touchPick.x, ev.clientY - touchPick.y) > TOUCH_MOVE_PX) touchPick.moved = true;
-  const n = nearestPhasor(ev.clientX, ev.clientY);
+  const n = scanPhasor(ev.clientX, ev.clientY);
   if (n !== undefined) setHover(n);
 });
 const endTouchPick = (ev) => {
@@ -1172,7 +1166,7 @@ svgPh.addEventListener("pointerup", endTouchPick);
 svgPh.addEventListener("pointercancel", endTouchPick);
 document.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType !== "touch") return;
-  if (svgPh.contains(ev.target) && nearestPhasor(ev.clientX, ev.clientY) !== undefined) return;
+  if (svgPh.contains(ev.target) && scanPhasor(ev.clientX, ev.clientY) !== undefined) return;
   setHover(null);                                    // a tap anywhere off the phasor axes
 });
 
@@ -1515,29 +1509,37 @@ const TUTORIAL_KEY = "phasor-explorer-tips-seen";
 // One bubble at a time with Next / Done; a step also advances when its control is used.
 // step: { target(), side, text(), pulse() -> elements to pulse, on: control kinds that advance it }
 function tutorialSteps() {
-  const mode = layoutMode(), touch = coarseMQ.matches;
+  const mode = layoutMode(), touch = coarseMQ.matches, phone = mode === "portrait";
   const q = () => document.querySelector('[data-param="qi"] .flipdisp');
   const qText = touch
     ? `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Drag a digit up or down to change it.`
-    : `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Scroll over a digit to change it, or drag for big moves.`;
+    : `Set the ring: Q<sub>i</sub> (intrinsic Q) and Q<sub>i</sub>/Q<sub>e</sub> (coupling). Scroll over a digit to change it, drag for big moves, double-click to reset.`;
   const steps = [];
-  if (mode === "portrait") {
+  if (phone) {
     steps.push({ target: () => document.getElementById("dock"), side: "above", on: ["det", "beta"],
       pulse: () => [detSlider.thumb, betaSlider.thumb],
-      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to add phase modulation.` });
+      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to set the phase-modulation depth.` });
   } else {
     steps.push({ target: () => detSlider.thumb, side: "below", on: ["det"],
       text: () => `Drag to detune the laser from the ring resonance (\u0394).` });
     steps.push({ target: () => betaSlider.thumb, side: "right", on: ["beta"],
-      text: () => `Drag up to add phase modulation (\u03b2).` });
+      text: () => `Drag to set the phase-modulation depth (\u03b2).` });
   }
-  const phone = mode === "portrait";
   steps.push({ target: q, side: "below", on: ["q"], text: () => qText });
   steps.push({ target: () => optButton, side: phone ? "below" : "above", on: ["opt"],
     text: () => `Find the \u0394 and \u03b2 that give the strongest beat at the chosen harmonic k, and glide there.` });
+  steps.push({ target: () => svgPh, side: phone ? "above" : "left", on: ["hover"],
+    text: () => touch || phone
+      ? `Each arrow is the beat between two comb lines. Put a finger on this plot and slide left to right to light them up one by one, red to blue; the pair shows on the comb plot.`
+      : `Each arrow is the beat between two comb lines. Hover over one to see its pair on the comb plot.` });
   if (phone) {
     steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],
-      text: () => `The harmonic k, fixed axes, dark mode and these tips are in here.` });
+      text: () => `In here: the detected harmonic k, fixed axes, dark mode and these tips.` });
+  } else {
+    steps.push({ target: () => picker, side: "below", on: ["k"],
+      text: () => `Choose the harmonic k: the beat at k times the modulation frequency.` });
+    steps.push({ target: () => fixToggle, side: "below", on: ["fix", "theme"],
+      text: () => `Fix the axes at \u00b11, or let them follow the settings. Dark mode sits next to it; the ? button replays these tips.` });
   }
   return steps;
 }
