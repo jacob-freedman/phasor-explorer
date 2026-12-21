@@ -180,8 +180,9 @@ const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover
 // Two layouts. Desktop: spectrum | beta slider | phasors. Phone (narrow window): everything on
 // one screen, top to bottom: Maximize + Q displays, spectrum, phasor plot (full width), sliders
 // in a bottom dock; settings in a pull-up sheet. On the phone the |t|^2 and phase panels are
-// short, tick labels are smaller (TICK_PX), the phasor tick labels and |D_k|, arg D_k sit inside
-// the axes (INSIDE), and the heights of both plots are fitted to the screen (fitPhone).
+// short, tick labels are smaller (TICK_PX), the phasor tick labels sit inside the axes (INSIDE),
+// |D_k| and arg D_k sit under the axes either side of the Re label, and the heights of both
+// plots are fitted to the screen (fitPhone).
 // (T2H = 0 would draw |t|^2 on the comb axes instead of in its own panel.)
 const MOBILE_MAX_WIDTH_PX = 760;     // phone layout at or below this window width
 const GEOM = {
@@ -193,13 +194,7 @@ const GEOM = {
 };
 const PHONE_SPEC_H_RANGE = [250, 470]; // limits on the fitted spectrum height (viewBox units)
 const PHONE_PH_MIN_H = 230;            // the phasor plot is never shorter than this (viewBox units)
-// |D_k| and arg D_k inside the phone phasor axes: preferred corners in order (upper right, upper
-// left, lower right, lower left). When a phasor comes within RD_CLEAR_PX of the box the readout
-// fades out and back in at the first clear corner.
-const RD_BOX = { w: 104, h: 40, pad: 7 };  // viewBox units
-const RD_CLEAR_PX = 6;
-const RD_FADE_S = 0.16;                  // fade-out (and fade-in) time
-const RD_LABEL_PX = 12.5, RD_VALUE_PX = 16;
+const RD_LABEL_PX = 12.5, RD_VALUE_PX = 16;   // phone: |D_k|, arg D_k under the phasor axes
 const INSIDE_LABEL_FADE_PX = [10, 22];  // phone phasor plot: an inside tick label is hidden when a
                                         // phasor passes within the first distance of it, fully
                                         // shown beyond the second (viewBox units, from its centre)
@@ -292,7 +287,6 @@ class Spring {
 // =============================================================================
 
 const state = {
-  rd: { corner: 0, a: 1, next: null },   // phone: corner and opacity of the in-plot readout
   D: new Spring(DETUNING_INIT_GHZ),
   beta: new Spring(INTRO_FROM_BETA, BETA_INIT),
   k: HARMONIC_INIT,
@@ -351,57 +345,6 @@ function phSegments(ph) {                 // on-screen phasor segments (viewBox 
   if (ph.showResultant) segs.push([[X(0), Y(0)], [X(ph.Bp[0]), Y(ph.Bp[1])]]);
   return segs;
 }
-function rdBoxes() {                       // UR, UL, LR, LL
-  const { w, h, pad } = RD_BOX, x1 = PH.L + PH.S, y1 = PH.T + PH.S;
-  const bottom = y1 - (TICK_LEN + 10 + PH.TICK_PX);      // clear of the inside x tick labels
-  const L = PH.L + TICK_LEN + pad, R = x1 - pad;
-  return [
-    { x0: R - w, x1: R, y0: PH.T + pad, right: true },
-    { x0: L, x1: L + w, y0: PH.T + pad, right: false },
-    { x0: R - w, x1: R, y0: bottom - h, right: true },
-    { x0: L, x1: L + w, y0: bottom - h, right: false },
-  ].map((b) => ({ ...b, y1: b.y0 + h }));
-}
-function distSegRect(a, b, r) {           // min distance from segment ab to rectangle r
-  const inside = (p) => p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1;
-  if (inside(a) || inside(b)) return 0;
-  const c = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]];
-  let d = Infinity;
-  for (let i = 0; i < 4; i++) {
-    const e0 = c[i], e1 = c[(i + 1) % 4];
-    if (segmentsCross(a, b, e0, e1)) return 0;
-    d = Math.min(d, distToSegment(e0, a, b), distToSegment(a, e0, e1), distToSegment(b, e0, e1));
-  }
-  return d;
-}
-function segmentsCross(p, q, r, s) {
-  const o = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-  return o(p, q, r) !== o(p, q, s) && o(r, s, p) !== o(r, s, q);
-}
-function updateReadoutCorner(ph, dt) {
-  const rd = state.rd;
-  const boxes = rdBoxes(), segs = phSegments(ph);
-  const clearance = (i) => Math.min(Infinity, ...segs.map(([a, b]) => distSegRect(a, b, boxes[i])));
-  const clear = (i) => clearance(i) > RD_CLEAR_PX;
-  if (rd.next != null && clear(rd.corner)) rd.next = null;             // it moved away again
-  if (rd.next == null && !clear(rd.corner)) {
-    let pick = boxes.findIndex((_, i) => clear(i));
-    if (pick < 0) {                                                    // none clear: the least crowded
-      let best = -1;
-      boxes.forEach((_, i) => { const c = clearance(i); if (c > best) { best = c; pick = i; } });
-    }
-    if (pick !== rd.corner) rd.next = pick;
-  }
-  const step = REDUCED_MOTION ? 1 : dt / RD_FADE_S;
-  if (rd.next != null) {
-    rd.a = Math.max(0, rd.a - step);
-    if (rd.a <= 0) { rd.corner = rd.next; rd.next = null; }
-    return true;
-  }
-  if (rd.a < 1) { rd.a = Math.min(1, rd.a + step); return true; }
-  return false;
-}
-
 function update(dt) {
   state.D.step(dt);
   state.beta.step(dt);
@@ -543,7 +486,6 @@ function update(dt) {
           Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k, rd: readoutVals(m) },
     model: m,
   };
-  if (PH.INSIDE && updateReadoutCorner(state.scene.ph, dt)) busy = true;
   // --- hover highlight weights (ease in / out / cross-fade between arrows) ---
   if (state.hoverN != null && !state.hl.has(state.hoverN)) state.hl.set(state.hoverN, 0);
   for (const [n, w] of state.hl) {
@@ -762,15 +704,11 @@ function renderPhasor(sc, pub, id, hv = null) {
   // phasor segments on screen, for hiding inside tick labels that a phasor runs over
   const inPlotReadout = !pub && PH.INSIDE && sc.rd;
   const segs = PH.INSIDE ? phSegments(sc) : [];
-  const rdBox = inPlotReadout ? rdBoxes()[state.rd.corner] : null;
   const labelAlpha = (cx, cy) => {
     let d = Infinity;
     for (const [q0, q1] of segs) d = Math.min(d, distToSegment([cx, cy], q0, q1));
     const [d0, d1] = INSIDE_LABEL_FADE_PX;
-    let a = clamp((d - d0) / (d1 - d0), 0, 1);
-    // a tick label under the readout gives way to it
-    if (rdBox && cx > rdBox.x0 - 14 && cx < rdBox.x1 + 14 && cy > rdBox.y0 - 8 && cy < rdBox.y1 + 8) a *= 1 - state.rd.a;
-    return a;
+    return clamp((d - d0) / (d1 - d0), 0, 1);
   };
   const tp = PH.TICK_PX, edge = 1.6 * tp;           // inside labels: none at the corners
   // a thin outline in the panel colour keeps inside labels readable over grid lines and the circle
@@ -834,13 +772,12 @@ function renderPhasor(sc, pub, id, hv = null) {
   layers.frame += axesFrame(PH.L, PH.T, PH.S, PH.S);
   if (!pub) {
     const lab = `<tspan font-style="italic">D</tspan>${SUB(sc.k, "")}`;
-    if (inPlotReadout && state.rd.a > 0.01) {
-      const b = rdBox, ax = b.right ? b.x1 : b.x0, anchor = b.right ? "end" : "start";
+    if (inPlotReadout) {                 // under the axes: |D_k| at the left end, arg D_k at the right
       const lk = `<tspan font-size="${RD_LABEL_PX}" fill-opacity="0.75">`;
       const val = (v) => `<tspan font-size="${RD_VALUE_PX}" font-weight="600">${v}</tspan>`;
-      const style = `opacity="${r2(state.rd.a)}" style="font-variant-numeric: tabular-nums; stroke: var(--surface); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round"`;
-      layers.frame += text(ax, b.y0 + 15, `${lk}|<tspan font-style="italic">D</tspan>${SUB(sc.k, "|")}\u2002</tspan>${val(sc.rd.absB.toFixed(3))}`, anchor, style);
-      layers.frame += text(ax, b.y0 + 36, `${lk}arg <tspan font-style="italic">D</tspan>${SUB(sc.k, "")}\u2002</tspan>${val(sc.rd.arg)}`, anchor, style);
+      const style = `style="font-variant-numeric: tabular-nums"`, yb = y1px + 19;
+      layers.frame += text(PH.L, yb, `${lk}|<tspan font-style="italic">D</tspan>${SUB(sc.k, "|")}\u2002</tspan>${val(sc.rd.absB.toFixed(3))}`, "start", style);
+      layers.frame += text(PH.L + PH.S, yb, `${lk}arg <tspan font-style="italic">D</tspan>${SUB(sc.k, "")}\u2002</tspan>${val(sc.rd.arg)}`, "end", style);
     }
     if (PH.INSIDE) {                     // axis names right against the axes
       layers.frame += text(PH.L + PH.S / 2, y1px + 18, `Re ${lab}`);
@@ -957,7 +894,7 @@ const detSlider = createSlider(document.getElementById("det-slider"), {
   toPos: (D) => (-D + SPEC_HALF_SPAN_GHZ) / (2 * SPEC_HALF_SPAN_GHZ),
   fromPos: (p) => -(-SPEC_HALF_SPAN_GHZ + 2 * SPEC_HALF_SPAN_GHZ * p),
   label: "\u0394/2\u03c0",
-  format: (D) => `<span class="bprefix">\u0394/2\u03c0 = </span><span class="pval">${signed(D)}</span> GHz`,
+  format: (D) => `<span class="bprefix">\u0394/2\u03c0 = </span><span class="pval">${signed(D)} GHz</span>`,
   ariaLabel: "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)",
   onChange: (D) => { state.D.target = D; wake(); },
   onInput: () => { stopGlide(); tutorialEvent("det"); },
@@ -968,7 +905,7 @@ const betaSlider = createSlider(document.getElementById("beta-slider"), {
   toPos: (b) => (b - BETA_MIN) / (BETA_MAX - BETA_MIN),
   fromPos: (p) => BETA_MIN + p * (BETA_MAX - BETA_MIN),
   label: "\u03b2",
-  format: (b) => `<span class="pval">${b.toFixed(2)}</span>`,
+  format: (b) => `<span class="pval">${b.toFixed(2)} rad</span>`,
   ariaLabel: "Modulation depth beta, radians",
   onChange: (b) => { state.beta.target = b; wake(); },
   onInput: () => { stopGlide(); tutorialEvent("beta"); },
