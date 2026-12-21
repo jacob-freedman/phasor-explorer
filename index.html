@@ -4,11 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Phase-to-amplitude-modulation with a ring filter</title>
-  <link rel="stylesheet" href="style.css?v=57d23706">
+  <link rel="stylesheet" href="style.css?v=141860a6">
 </head>
 <body>
   <header class="top">
     <h1>Phase-to-amplitude-modulation with a ring filter</h1>
+    <button type="button" class="btn icon-btn settings-btn" id="settings-btn" aria-label="Settings" aria-expanded="false" aria-controls="sheet">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
+    </button>
     <div class="controls">
       <button type="button" class="switch" id="fix-axes" role="switch" aria-checked="true">
         <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -44,32 +47,20 @@
     <div class="cell ph-cell"><svg id="phasor" viewBox="0 0 600 600" aria-label="Beatnote phasors in the complex plane"></svg></div>
   </main>
 
-  <!-- phone landscape only: the controls and readouts are moved into this side column -->
-  <aside class="side" id="side"></aside>
-
-  <!-- phone portrait only: suggestion to rotate; and the confirmation once rotated -->
-  <!-- phone opened upright: a plain screen asking to rotate first -->
-  <div class="rotate-gate" id="rotate-gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
-    <svg class="gate-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.2"/><line x1="10.5" y1="18" x2="13.5" y2="18"/></svg>
-    <h2 id="gate-title">Turn your phone sideways</h2>
-    <p>The spectrum and the phasor plot sit side by side in landscape.</p>
-    <button type="button" class="gate-skip" id="gate-skip">Continue upright</button>
+  <!-- phone only: settings sheet (the header controls are moved into it) -->
+  <div class="sheet-backdrop" id="sheet-backdrop"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-label="Settings">
+    <div class="sheet-head"><span>Settings</span><button type="button" class="btn" id="sheet-done">Done</button></div>
+    <div class="sheet-body" id="sheet-body"></div>
   </div>
-  <div class="rotate-hint" id="rotate-hint" role="note">
-    <svg class="rotate-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.2"/><line x1="10.5" y1="18" x2="13.5" y2="18"/></svg>
-    <span>Turn your phone sideways to see the plots side by side</span>
-    <button type="button" class="rotate-close" aria-label="Hide this suggestion">&times;</button>
-  </div>
-  <div class="rotate-yay" id="rotate-yay" role="status" aria-live="polite">&#10003;&ensp;Side by side</div>
-  <div class="rotate-flash" id="rotate-flash" aria-hidden="true"></div>
 
-  <!-- phone portrait only: the two sliders are moved here -->
+  <!-- phone only: the two sliders are moved here -->
   <div class="dock" id="dock" aria-label="Sliders">
     <div class="dock-row" id="dock-det"></div>
     <div class="dock-row" id="dock-beta"></div>
   </div>
 
   <script src="physics.js?v=a006dccf"></script>
-  <script src="app.js?v=97eda6a2"></script>
+  <script src="app.js?v=3b7061af"></script>
 </body>
 </html>

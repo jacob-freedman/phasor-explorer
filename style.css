@@ -399,78 +399,9 @@ svg#spec, svg#phasor {
   .thumb.coach-pulse { animation: none; }
 }
 
-/* ---------- tips above the phone slider dock ---------- */
-.coach-above::before { bottom: -5px; left: var(--ax, 40px); }
-
-/* ---------- phone layout ---------- */
-.dock { display: none; }
-
-/* phone portrait (set by app.js as html[data-layout]) */
-html[data-layout="portrait"] .top {
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 14px 14px 6px;
-  }
-html[data-layout="portrait"] h1 { width: 100%; font-size: 16px; line-height: 1.3; text-wrap: balance; }
-html[data-layout="portrait"] .controls { flex-wrap: wrap; gap: 8px 6px; width: 100%; }
-html[data-layout="portrait"] #show-tips { margin-left: auto; }
-html[data-layout="portrait"] .stage {
-    display: flex;
-    flex-direction: column;
-    padding: 0 12px calc(132px + env(safe-area-inset-bottom));
-    gap: 12px;
-  }
-html[data-layout="portrait"] .stage > .cell:empty, html[data-layout="portrait"] .det-cell, html[data-layout="portrait"] .beta-cell { display: none; }
-html[data-layout="portrait"] .readouts {
-    flex-wrap: wrap;
-    gap: 12px 18px;
-    padding: 8px 2px 0;
-  }
-html[data-layout="portrait"] .readouts .live { gap: 22px; }
-html[data-layout="portrait"] .readouts .params { width: 100%; justify-content: space-between; gap: 10px; }
-html[data-layout="portrait"] .opt-btn { padding: 0 12px; }
-html[data-layout="portrait"] svg#spec, html[data-layout="portrait"] svg#phasor { border-radius: 12px; }
-/* bottom dock holding both sliders, horizontal */
-html[data-layout="portrait"] .dock {
-    display: block;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
-    padding: 6px 14px calc(8px + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    border-top: 1px solid var(--line);
-  }
-html[data-layout="portrait"] .dock-row { position: relative; height: 52px; margin: 0 100px 0 60px; }
-html[data-layout="portrait"] .dock .hslider { position: absolute; inset: 0; }
-html[data-layout="portrait"] .dock .hslider .track { bottom: 24px; }
-html[data-layout="portrait"] .dock .hslider .hit { left: -14px; right: -14px; height: 52px; }
-html[data-layout="portrait"] .dock .thumb { width: 28px; height: 28px; bottom: 12px; margin-left: -14px; margin-top: 0; left: 0; }
-html[data-layout="portrait"] .dock .slider-label { right: 100%; left: auto; bottom: 17px; margin-right: 26px; transform: none; font-size: 15px; }
-html[data-layout="portrait"] .dock .bubble {
-    left: auto !important;
-    right: -100px;
-    bottom: 15px;
-    width: 92px;
-    margin: 0;
-    transform: none;
-    text-align: right;
-    font-size: 14px;
-    border: 0;
-    background: none;
-    box-shadow: none;
-    padding: 0;
-  }
-html[data-layout="portrait"] .dock .bprefix { display: none; }
-/* touch: no double-tap zoom on controls; the Q displays take vertical drags */
-html[data-layout="portrait"] button, html[data-layout="portrait"] .seg button, html[data-layout="portrait"] .switch { touch-action: manipulation; }
-html[data-layout="portrait"] .scrub { touch-action: none; }
-html[data-layout="portrait"] .coach { max-width: calc(100vw - 32px); }
-
 /* ---------- tutorial bubble controls ---------- */
+.coach-above::before { bottom: -5px; left: var(--ax, 40px); }
+.coach-left::before { right: -5px; top: 16px; }
 .coach-bar { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
 .coach-count { font-size: 11.5px; opacity: 0.8; margin-right: auto; }
 .coach .coach-ok { margin-top: 0; }
@@ -488,193 +419,142 @@ html[data-layout="portrait"] .coach { max-width: calc(100vw - 32px); }
 }
 .flipdisp.coach-pulse, .btn.coach-pulse, .dock.coach-pulse { animation: coach-pulse 1.4s ease-out infinite; }
 
-/* ---------- rotate suggestion (phone portrait) and confirmation ---------- */
-.side, .rotate-hint, .rotate-yay, .rotate-flash, .rotate-gate { display: none; }
-html[data-layout="portrait"] .rotate-hint.show {
-  display: flex;
+/* ---------- phone layout (app.js sets html[data-layout="portrait"]) ----------
+   one screen, no scrolling:  [title ........ settings]
+                              [ spectrum (fitted height) ]
+                              [ phasors   | readouts     ]
+                              [ slider dock (fixed)      ]                                  */
+.dock, .sheet, .sheet-backdrop, .settings-btn { display: none; }
+
+html[data-layout="portrait"] .top {
+  flex-wrap: nowrap;
   align-items: center;
   gap: 10px;
-  margin: 2px 12px 0;
-  padding: 9px 8px 9px 12px;
-  border-radius: 10px;
-  background: var(--seg-bg);
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.35;
+  padding: max(10px, env(safe-area-inset-top)) 12px 8px;
 }
-/* the hint sits right after the header */
-html[data-layout="portrait"] body { display: flex; flex-direction: column; }
-html[data-layout="portrait"] .top { order: 0; }
-html[data-layout="portrait"] .rotate-hint { order: 1; }
-html[data-layout="portrait"] .stage { order: 2; }
-.rotate-icon {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: var(--param);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  animation: rotate-nudge 2.6s ease-in-out infinite;
-}
-@keyframes rotate-nudge {
-  0%, 30% { transform: rotate(0deg); }
-  55%, 80% { transform: rotate(-90deg); }
-  100% { transform: rotate(0deg); }
-}
-.rotate-close {
-  flex: none;
-  margin-left: auto;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: 20px;
-  line-height: 1;
-  padding: 2px 6px;
-  cursor: pointer;
-}
-.rotate-yay.show {
-  display: block;
-  position: fixed;
-  z-index: 60;
-  left: 50%;
-  top: 16px;
-  transform: translateX(-50%);
-  padding: 8px 16px;
-  border-radius: 999px;
-  background: #2f9e55;
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 600;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3);
-  animation: yay-in 1.8s ease both;
-  pointer-events: none;
-}
-@keyframes yay-in {
-  0% { opacity: 0; transform: translate(-50%, -10px) scale(0.9); }
-  12% { opacity: 1; transform: translate(-50%, 0) scale(1.04); }
-  20% { transform: translate(-50%, 0) scale(1); }
-  80% { opacity: 1; }
-  100% { opacity: 0; }
-}
-.rotate-flash.show {
-  display: block;
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 4px #3fbf6a, inset 0 0 60px rgba(63, 191, 106, 0.35);
-  animation: flash-out 1.8s ease-out both;
-}
-@keyframes flash-out {
-  0% { opacity: 0; }
-  10% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rotate-icon { animation: none; }
-  .rotate-yay.show, .rotate-flash.show { animation-duration: 0.01s; animation-delay: 0s; opacity: 1; }
-}
-
-/* ---------- phone landscape: plots side by side, controls in a side column ---------- */
-html[data-layout="landscape"] body {
-  --plot-h: min(calc(100dvh - 58px - 14px - env(safe-area-inset-bottom)), calc((100vw - 312px) / 1.891));
-  display: grid;
-  grid-template-columns: auto 36px auto minmax(224px, 1fr);
-  grid-template-rows: 58px auto;
-  column-gap: 8px;
-  align-items: start;
-  height: 100dvh;
-  overflow: hidden;
-  padding: 4px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
-}
-html[data-layout="landscape"] .top,
-html[data-layout="landscape"] .stage { display: contents; }
-html[data-layout="landscape"] .blank-cell { display: none; }
-html[data-layout="landscape"] h1 {
-  grid-row: 1; grid-column: 3;
-  align-self: end;
-  font-size: 13px;
-  line-height: 1.25;
-  padding: 0 0 10px 4px;
-  text-wrap: balance;
-}
-html[data-layout="landscape"] .det-cell { grid-row: 1; grid-column: 1; height: 58px; }
-html[data-layout="landscape"] .spec-cell { grid-row: 2; grid-column: 1; }
-html[data-layout="landscape"] .beta-cell { grid-row: 2; grid-column: 2; height: var(--plot-h); }
-html[data-layout="landscape"] .ph-cell { grid-row: 2; grid-column: 3; }
-html[data-layout="landscape"] svg#spec,
-html[data-layout="landscape"] svg#phasor {
-  /* as tall as the screen allows, but leave >= 224 px for the side column: the two panels
-     together are (300/360 + 330/312) = 1.891 x their height wide; 312 px = slider column,
-     gaps, padding and the side column */
-  height: var(--plot-h);
-  width: auto;
-  border-radius: 12px;
-}
-html[data-layout="landscape"] .side {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  grid-row: 1 / 3; grid-column: 4;
-  height: calc(100dvh - 10px);
-  overflow-y: auto;
-  padding: 6px 2px 8px;
-}
-html[data-layout="landscape"] .controls { display: flex; flex-wrap: wrap; gap: 6px; }
-html[data-layout="landscape"] .controls .switch { font-size: 12px; padding: 2px 4px 2px 0; }
-html[data-layout="landscape"] .readouts .live { gap: 18px; }
-html[data-layout="landscape"] .seg button { padding: 4px 7px; font-size: 12px; white-space: nowrap; }
-html[data-layout="landscape"] .readouts { flex-direction: column; align-items: flex-start; gap: 12px; padding: 0; }
-html[data-layout="landscape"] .readouts .params { flex-wrap: wrap; gap: 12px 10px; justify-content: flex-start; }
-html[data-layout="landscape"] .bubble { font-size: 11.5px; }
-html[data-layout="landscape"] button, html[data-layout="landscape"] .switch { touch-action: manipulation; }
-html[data-layout="landscape"] .scrub { touch-action: none; }
-html[data-layout="landscape"] .fc { --fc-w: 18px; --fc-h: 28px; font-size: 20px; }
-html[data-layout="landscape"] .fc-dot { font-size: 20px; }
-html[data-layout="landscape"] .fd-exp .fc { --fc-w: 13px; --fc-h: 19px; font-size: 13px; }
-html[data-layout="landscape"] .fd-times { font-size: 12px; margin-bottom: 5px; }
-html[data-layout="landscape"] .flipdisp { padding: 4px 6px; }
-html[data-layout="landscape"] .opt-btn { height: 36px; width: 100%; }
-html[data-layout="landscape"] .readouts .params { gap: 10px 10px; }
-html[data-layout="landscape"] .stat .v { font-size: 22px; }
-
-/* ---------- phone opened upright: plain screen asking to rotate ---------- */
-.rotate-gate.show {
-  display: flex;
-  flex-direction: column;
+html[data-layout="portrait"] h1 { flex: 1; font-size: 14px; line-height: 1.3; text-wrap: balance; }
+html[data-layout="portrait"] .settings-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
+  width: 38px;
+  height: 34px;
+}
+.settings-btn svg { width: 20px; height: 20px; fill: var(--surface); stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; }
+
+html[data-layout="portrait"] .stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  grid-template-areas: "spec spec" "ph side";
+  grid-template-rows: auto auto;
+  gap: 8px 8px;
+  padding: 0 12px calc(118px + env(safe-area-inset-bottom));
+}
+html[data-layout="portrait"] .blank-cell,
+html[data-layout="portrait"] .det-cell,
+html[data-layout="portrait"] .beta-cell { display: none; }
+html[data-layout="portrait"] .spec-cell { grid-area: spec; }
+html[data-layout="portrait"] .ph-cell { grid-area: ph; }
+html[data-layout="portrait"] .readouts {
+  grid-area: side;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   gap: 10px;
+  padding: 0;
+}
+html[data-layout="portrait"] .readouts .live { gap: 12px; }
+html[data-layout="portrait"] .readouts .params { flex-direction: column; align-items: stretch; gap: 8px; }
+html[data-layout="portrait"] .stat .v { font-size: 18px; line-height: 1.15; }
+html[data-layout="portrait"] .stat { gap: 0; }
+html[data-layout="portrait"] .scrub { gap: 3px; }
+html[data-layout="portrait"] .opt-btn { align-self: stretch; height: 34px; padding: 0 8px; font-size: 12.5px; }
+html[data-layout="portrait"] .scrub { align-items: flex-start; }
+html[data-layout="portrait"] .readouts .params { gap: 8px; }
+html[data-layout="portrait"] .fc { --fc-w: 15px; --fc-h: 24px; font-size: 17px; }
+html[data-layout="portrait"] .fc-dot { font-size: 17px; margin-bottom: 2px; }
+html[data-layout="portrait"] .fd-exp .fc { --fc-w: 11px; --fc-h: 16px; font-size: 11px; }
+html[data-layout="portrait"] .fd-times { font-size: 11px; margin: 0 0 4px 2px; }
+html[data-layout="portrait"] .flipdisp { padding: 4px 5px; gap: 2px; }
+html[data-layout="portrait"] .fd-num, html[data-layout="portrait"] .fd-exp { gap: 2px; }
+html[data-layout="portrait"] svg#spec, html[data-layout="portrait"] svg#phasor { border-radius: 12px; }
+
+/* bottom dock holding both sliders, horizontal */
+html[data-layout="portrait"] .dock {
+  display: block;
   position: fixed;
-  inset: 0;
-  z-index: 70;
-  padding: 32px;
-  background: var(--page);
-  text-align: center;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  padding: 4px 14px calc(6px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line);
 }
-.rotate-gate h2 { margin: 18px 0 0; font-size: 20px; font-weight: 600; color: var(--ink); }
-.rotate-gate p { margin: 0; max-width: 280px; font-size: 14px; line-height: 1.45; color: var(--muted); }
-.gate-icon {
-  width: 72px;
-  height: 72px;
-  fill: none;
-  stroke: var(--param);
-  stroke-width: 1.3;
-  stroke-linecap: round;
-  animation: rotate-nudge 2.6s ease-in-out infinite;
-}
-.gate-skip {
-  margin-top: 26px;
+html[data-layout="portrait"] .dock-row { position: relative; height: 50px; margin: 0 100px 0 60px; }
+html[data-layout="portrait"] .dock .hslider { position: absolute; inset: 0; }
+html[data-layout="portrait"] .dock .hslider .track { bottom: 23px; }
+html[data-layout="portrait"] .dock .hslider .hit { left: -14px; right: -14px; height: 50px; }
+html[data-layout="portrait"] .dock .thumb { width: 28px; height: 28px; bottom: 11px; margin-left: -14px; margin-top: 0; left: 0; }
+html[data-layout="portrait"] .dock .slider-label { right: 100%; left: auto; bottom: 16px; margin-right: 26px; transform: none; font-size: 15px; }
+html[data-layout="portrait"] .dock .bubble {
+  left: auto !important;
+  right: -100px;
+  bottom: 14px;
+  width: 92px;
+  margin: 0;
+  transform: none;
+  text-align: right;
+  font-size: 14px;
   border: 0;
   background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  padding: 8px;
-  cursor: pointer;
+  box-shadow: none;
+  padding: 0;
 }
-html[data-layout="landscape"] .rotate-gate { display: none; }
-@media (prefers-reduced-motion: reduce) { .gate-icon { animation: none; } }
+html[data-layout="portrait"] .dock .bprefix { display: none; }
+
+/* settings sheet: slides up over the dock */
+html[data-layout="portrait"] .sheet-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+html[data-layout="portrait"] .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+html[data-layout="portrait"] .sheet {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.3);
+  transform: translateY(105%);
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-layout="portrait"] .sheet.open { transform: none; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; font-size: 15px; font-weight: 600; }
+html[data-layout="portrait"] .sheet .controls { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+html[data-layout="portrait"] .sheet .seg button { padding: 7px 14px; font-size: 14px; }
+html[data-layout="portrait"] .sheet .switch { font-size: 14px; }
+html[data-layout="portrait"] .sheet #show-tips { width: auto; padding: 6px 12px; font-weight: 400; }
+html[data-layout="portrait"] .sheet #show-tips::after { content: " Show tips"; }
+
+/* touch: no double-tap zoom on controls; the Q displays take vertical drags */
+html[data-layout="portrait"] button, html[data-layout="portrait"] .switch { touch-action: manipulation; }
+html[data-layout="portrait"] .scrub { touch-action: none; }
+html[data-layout="portrait"] .coach { max-width: calc(100vw - 24px); }
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .sheet-backdrop { transition: none !important; }
+}

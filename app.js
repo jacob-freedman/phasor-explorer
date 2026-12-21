@@ -169,28 +169,31 @@ const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover
 
 // Desktop panels are 600 x 600 units. On a phone the panels get a smaller viewBox with the same
 // margins, so text and strokes stay a readable size when the panel is ~350 px wide.
-// Three layouts: desktop; phone portrait (stacked plots, sliders in a bottom dock); phone
-// landscape (plots side by side, sized to the screen height, controls in a side column).
-const MOBILE_MAX_WIDTH_PX = 760;     // portrait layout at or below this width (unless short + wide)
-const LANDSCAPE_MAX_HEIGHT_PX = 500; // landscape-phone layout: wider than tall and at most this tall
+// Two layouts. Desktop: spectrum | beta slider | phasors. Phone (narrow window): everything on
+// one screen: spectrum across the top, phasors + readouts below it, sliders in a bottom dock,
+// settings in a pull-up sheet. On the phone the power transmission |t|^2 is drawn on the comb
+// axes (T2H = 0) and the phase transmission is a thin strip, to save height; the spectrum's
+// height (SPEC.H) is then fitted to the screen (see fitPhoneSpectrum).
+const MOBILE_MAX_WIDTH_PX = 760;     // phone layout at or below this window width
 const GEOM = {
-  desktop:   { spec: { W: 600, H: 600, T2H: 96, ARGH: 96 }, ph: { W: 600, H: 600, S: 488 } },
-  portrait:  { spec: { W: 400, H: 470, T2H: 74, ARGH: 74 }, ph: { W: 400, H: 382, S: 288 } },
-  landscape: { spec: { W: 300, H: 360, T2H: 56, ARGH: 56 }, ph: { W: 330, H: 312, S: 218 } },
+  desktop:  { spec: { W: 600, H: 600, T2H: 96, ARGH: 96, GAP: 14 }, ph: { W: 600, H: 600, L: 92, T: 22, S: 488 } },
+  portrait: { spec: { W: 400, H: 300, T2H: 0, ARGH: 50, GAP: 10 }, ph: { W: 300, H: 278, L: 76, T: 12, S: 212 } },
 };
-const ROTATE_YAY_S = 1.8;            // how long the "side by side" confirmation stays up
-const ROTATE_GATE_ON = true;         // phone opened upright: plain "turn your phone" screen first
-const TUTORIAL_AFTER_ROTATE_S = 1.1; // after rotating, the tutorial starts this long after the flash
+const PHONE_SPEC_H_RANGE = [230, 470]; // limits on the fitted spectrum height (viewBox units)
 const SPEC = { W: 600, H: 600, L: 78, R: 22, T: 14, B: 66, T2H: 96, ARGH: 96, GAP: 14 };
 const PH = { W: 600, H: 600, L: 92, T: 22, S: 488 };
 function setGeometry(mode) {
   const g = GEOM[mode];
   Object.assign(SPEC, g.spec);
   Object.assign(PH, g.ph);
+  deriveSpec();
+}
+function deriveSpec() {                // T2H = 0: no |t|^2 panel (curve drawn on the comb axes)
+  const gaps = (SPEC.T2H > 0 ? 2 : 1) * SPEC.GAP;
   SPEC.PW = SPEC.W - SPEC.L - SPEC.R;
-  SPEC.COMBH = SPEC.H - SPEC.T - SPEC.B - SPEC.T2H - SPEC.ARGH - 2 * SPEC.GAP;
+  SPEC.COMBH = SPEC.H - SPEC.T - SPEC.B - SPEC.T2H - SPEC.ARGH - gaps;
   SPEC.T2_TOP = SPEC.T;
-  SPEC.COMB_TOP = SPEC.T2_TOP + SPEC.T2H + SPEC.GAP;
+  SPEC.COMB_TOP = SPEC.T2H > 0 ? SPEC.T2_TOP + SPEC.T2H + SPEC.GAP : SPEC.T;
   SPEC.ARG_TOP = SPEC.COMB_TOP + SPEC.COMBH + SPEC.GAP;
 }
 setGeometry("desktop");
@@ -503,11 +506,11 @@ function renderSpectrum(sc, pub, id, hv = null) {
   const g = SPEC, X = SPEC_HALF_SPAN_GHZ;
   const xs = (f) => g.L + ((f + X) / (2 * X)) * g.PW;
   const layers = { grid: "", resonance: "", curves: "", stems: "", bars: "", hover: "", frame: "" };
-  const axesList = [
-    { name: "t2", top: g.T2_TOP, h: g.T2H, ylim: T2_YLIM },
-    { name: "comb", top: g.COMB_TOP, h: g.COMBH, ylim: [sc.ymin, sc.ymax] },
-    { name: "arg", top: g.ARG_TOP, h: g.ARGH, ylim: ARG_YLIM },
-  ];
+  const overlay = g.T2H === 0;          // phone: |t|^2 drawn on the comb axes
+  const combAx = { name: "comb", top: g.COMB_TOP, h: g.COMBH, ylim: [sc.ymin, sc.ymax] };
+  const argAx = { name: "arg", top: g.ARG_TOP, h: g.ARGH, ylim: ARG_YLIM };
+  const t2Ax = overlay ? combAx : { name: "t2", top: g.T2_TOP, h: g.T2H, ylim: T2_YLIM };
+  const axesList = overlay ? [combAx, argAx] : [t2Ax, combAx, argAx];
   const ys = (ax, v) => ax.top + (1 - (v - ax.ylim[0]) / (ax.ylim[1] - ax.ylim[0])) * ax.h;
   let defs = "";
   for (const ax of axesList) {
@@ -523,15 +526,15 @@ function renderSpectrum(sc, pub, id, hv = null) {
     const delta = 2 * Math.PI * (sc.D + f);
     const t = Physics.transmission(delta, RATES.gi, RATES.ge);
     const ph = Physics.transmissionPhase(delta, RATES.gi, RATES.ge);
-    dT2 += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(axesList[0], t[0] * t[0] + t[1] * t[1]))}`;
-    dArg += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(axesList[2], ph))}`;
+    dT2 += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(t2Ax, t[0] * t[0] + t[1] * t[1]))}`;
+    dArg += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(argAx, ph))}`;
   }
   layers.curves +=
-    `<path d="${dT2}" fill="none" stroke="${TH.t2}" stroke-opacity="${T2_ALPHA}" stroke-width="${T2_LW}" stroke-dasharray="${T2_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-t2)"/>` +
+    `<path d="${dT2}" fill="none" stroke="${TH.t2}" stroke-opacity="${T2_ALPHA}" stroke-width="${T2_LW}" stroke-dasharray="${T2_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-${t2Ax.name})"/>` +
     `<path d="${dArg}" fill="none" stroke="${TH.arg}" stroke-opacity="${ARG_ALPHA}" stroke-width="${ARG_LW}" stroke-dasharray="${ARG_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-arg)"/>`;
 
   // resonance marker in the comb axes
-  const comb = axesList[1];
+  const comb = combAx;
   const fr = -sc.D;
   if (Math.abs(fr) <= X) {
     layers.resonance += `<line x1="${r2(xs(fr))}" y1="${comb.top}" x2="${r2(xs(fr))}" y2="${comb.top + comb.h}" stroke="${TH.resLine}" stroke-opacity="${r2(RES_LINE_ALPHA * (hv && !pub ? 1 - hv.g : 1))}" stroke-width="${RES_LINE_LW}" stroke-dasharray="${RES_LINE_DASH}" stroke-linecap="round"/>`;
@@ -607,20 +610,21 @@ function renderSpectrum(sc, pub, id, hv = null) {
       layers.frame += tickLine(g.L, yy, g.L + TICK_LEN, yy);
       if (GRID_SPECTRUM) layers.grid += `<line x1="${g.L}" y1="${r2(yy)}" x2="${g.L + g.PW}" y2="${r2(yy)}" stroke="${TH.grid}" stroke-opacity="${GRID_ALPHA}" stroke-width="${GRID_LW}"/>`;
       // a comb label on the top edge would collide with the |t|^2 axis's "0" just above
-      const onTopEdge = ax.name === "comb" && yy - ax.top < 8;
+      const onTopEdge = !overlay && ax.name === "comb" && yy - ax.top < 8;
       if (!pub && !onTopEdge) layers.frame += text(g.L - 9, yy + 5, lab, "end");
     }
   }
   if (!pub) {
-    const argAx = axesList[2];
     for (const f of xticks) {
       if (SPEC.PW < 280 && Math.abs(f) % 10 !== 0) continue;   // narrow panel: label every other tick
       layers.frame += text(xs(f), argAx.top + argAx.h + 21, fmtTick(f, 5));
     }
     layers.frame += text(g.L + g.PW / 2, g.H - 12, "Detuning from carrier");
-    layers.frame += vLabel2(24, g.T2_TOP + g.T2H / 2, "Power", "transmission");
-    layers.frame += vLabel(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power");
-    layers.frame += vLabel2(24, g.ARG_TOP + g.ARGH / 2, "Phase", "transmission");
+    if (!overlay) layers.frame += vLabel2(24, g.T2_TOP + g.T2H / 2, "Power", "transmission");
+    if (overlay) layers.frame += vLabel2(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power,", "transmission");
+    else layers.frame += vLabel(24, g.COMB_TOP + g.COMBH / 2, "Comb-line power");
+    if (overlay) layers.frame += vLabel(30, g.ARG_TOP + g.ARGH / 2, "Phase");
+    else layers.frame += vLabel2(24, g.ARG_TOP + g.ARGH / 2, "Phase", "transmission");
   }
   return `<defs>${defs}</defs>` + Z_ORDER_SPECTRUM.map((k) => layers[k]).join("");
 }
@@ -828,88 +832,92 @@ const betaSlider = createSlider(document.getElementById("beta-slider"), {
   onChange: (b) => { state.beta.target = b; wake(); },
   onInput: () => { stopGlide(); tutorialEvent("beta"); },
 });
-// --- layouts: desktop / phone portrait (bottom slider dock) / phone landscape (side by side) ---
-const landscapeMQ = window.matchMedia(`(orientation: landscape) and (max-height: ${LANDSCAPE_MAX_HEIGHT_PX}px)`);
+// --- layouts: desktop / phone (one screen; sliders in a bottom dock, settings in a sheet) ---
 const narrowMQ = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`);
 const coarseMQ = window.matchMedia("(pointer: coarse)");
-function layoutMode() {
-  if (landscapeMQ.matches) return "landscape";
-  if (narrowMQ.matches) return "portrait";
-  return "desktop";
-}
+function layoutMode() { return narrowMQ.matches ? "portrait" : "desktop"; }
 let layoutNow = null, layoutLive = false;      // layoutLive: rest of the page initialised
-let rotateHintClosed = false, rotateHintSeen = false;
-// the rotate screen is up from load until the phone is turned (or "Continue upright")
-let gateUp = ROTATE_GATE_ON && coarseMQ.matches && layoutMode() === "portrait";
-document.getElementById("rotate-gate").classList.toggle("show", gateUp);
-if (gateUp) rotateHintSeen = true;
-function closeGate(rotated) {
-  if (!gateUp) return;
-  gateUp = false;
-  document.getElementById("rotate-gate").classList.remove("show");
-  if (!rotated) {                                // stayed upright: the slim banner keeps the suggestion
-    document.getElementById("rotate-hint").classList.toggle("show", layoutMode() === "portrait" && !rotateHintClosed);
-  }
-  if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) {
-    setTimeout(() => { if (!tutorial) showTutorial(); }, (rotated ? TUTORIAL_AFTER_ROTATE_S : TUTORIAL_DELAY_S) * 1000);
-  }
-}
-function applyLayout() {
-  const mode = layoutMode();
-  if (mode === layoutNow) return;
-  const prev = layoutNow;
-  layoutNow = mode;
-  document.documentElement.dataset.layout = mode;
-  const det = detSlider.root, beta = betaSlider.root;
-  if (mode === "portrait") {
-    document.getElementById("dock-det").appendChild(det);
-    document.getElementById("dock-beta").appendChild(beta);
-  } else {
-    document.querySelector(".det-cell").appendChild(det);
-    document.querySelector(".beta-cell").appendChild(beta);
-  }
-  // landscape: controls and readouts go to the side column; otherwise back where they were
-  const side = document.getElementById("side");
-  const controls = document.querySelector(".controls"), readouts = document.querySelector(".readouts");
-  if (mode === "landscape") { side.appendChild(controls); side.appendChild(readouts); }
-  else {
-    document.querySelector(".top").appendChild(controls);
-    document.querySelector(".blank-cell").after(readouts);
-  }
-  betaSlider.setVertical(mode !== "portrait");
-  setGeometry(mode);
+function setViewBoxes() {
   for (const [svg, g] of [[svgSpec, SPEC], [svgPh, PH]]) {
     svg.setAttribute("viewBox", `0 0 ${g.W} ${g.H}`);
     svg.style.aspectRatio = `${g.W} / ${g.H}`;
   }
-  placeSliders();
-  // phone held upright: suggest turning it; when it is turned, confirm with a green flash
-  const hint = document.getElementById("rotate-hint");
-  const showHint = mode === "portrait" && coarseMQ.matches && !rotateHintClosed && !gateUp;
-  hint.classList.toggle("show", showHint);
-  if (showHint) rotateHintSeen = true;
-  if (prev === "portrait" && mode === "landscape" && rotateHintSeen) {
-    celebrateRotate();
-    if (gateUp) closeGate(true);
+}
+// iPhone Safari does not size these SVGs from their aspect ratio inside the phone grid, so on
+// the phone each one gets an explicit pixel height from its width
+function sizePhoneSvg(svg, g) {
+  if (layoutMode() !== "portrait") { svg.style.height = ""; return; }
+  const w = svg.parentElement.clientWidth;
+  if (w > 0) svg.style.height = `${(w * g.H) / g.W}px`;
+}
+// phone: make the spectrum as tall as the space left between the header, the phasor row and the dock
+function fitPhoneSpectrum() {
+  sizePhoneSvg(svgPh, PH);
+  if (layoutMode() !== "portrait") { sizePhoneSvg(svgSpec, SPEC); return false; }
+  const stage = document.querySelector(".stage");
+  const header = document.querySelector(".top"), dock = document.getElementById("dock");
+  const row = Math.max(document.querySelector(".ph-cell").getBoundingClientRect().height,
+                       document.querySelector(".readouts").scrollHeight);
+  const cs = getComputedStyle(stage);
+  const used = header.offsetHeight + row + dock.offsetHeight +
+    parseFloat(cs.paddingTop) + parseFloat(cs.rowGap || 0) + 8;
+  const avail = window.innerHeight - used;
+  const wpx = svgSpec.parentElement.clientWidth || stage.clientWidth;
+  const H = clamp(Math.round((SPEC.W * avail) / wpx), PHONE_SPEC_H_RANGE[0], PHONE_SPEC_H_RANGE[1]);
+  const changed = H !== SPEC.H;
+  if (changed) { SPEC.H = H; deriveSpec(); setViewBoxes(); }
+  sizePhoneSvg(svgSpec, SPEC);
+  return changed;
+}
+function applyLayout() {
+  const mode = layoutMode();
+  if (mode === layoutNow) return;
+  layoutNow = mode;
+  document.documentElement.dataset.layout = mode;
+  const det = detSlider.root, beta = betaSlider.root;
+  const controls = document.querySelector(".controls");
+  if (mode === "portrait") {
+    document.getElementById("dock-det").appendChild(det);
+    document.getElementById("dock-beta").appendChild(beta);
+    document.getElementById("sheet-body").appendChild(controls);
+  } else {
+    document.querySelector(".det-cell").appendChild(det);
+    document.querySelector(".beta-cell").appendChild(beta);
+    document.querySelector(".top").appendChild(controls);
+    closeSheet();
   }
+  betaSlider.setVertical(mode !== "portrait");
+  setGeometry(mode);
+  setViewBoxes();
+  placeSliders();
+  fitPhoneSpectrum();
   if (!layoutLive) return;
   update(0); render();
   restartTutorialForLayout();
 }
-function celebrateRotate() {
-  const yay = document.getElementById("rotate-yay"), flash = document.getElementById("rotate-flash");
-  rotateHintClosed = true;                       // done: don't suggest it again this visit
-  for (const el of [yay, flash]) { el.classList.remove("show"); void el.offsetWidth; el.classList.add("show"); }
-  clearTimeout(celebrateRotate.t);
-  celebrateRotate.t = setTimeout(() => { yay.classList.remove("show"); flash.classList.remove("show"); }, ROTATE_YAY_S * 1000);
-}
-document.getElementById("gate-skip").addEventListener("click", () => closeGate(false));
-document.querySelector(".rotate-close").addEventListener("click", () => {
-  rotateHintClosed = true;
-  document.getElementById("rotate-hint").classList.remove("show");
+window.addEventListener("resize", () => {
+  if (fitPhoneSpectrum() && layoutLive) { update(0); render(); }
 });
+
+// --- phone settings sheet (harmonic, fixed axes, theme, tips) ---
+const sheet = document.getElementById("sheet");
+function openSheet() {
+  sheet.classList.add("open");
+  document.getElementById("sheet-backdrop").classList.add("open");
+  document.getElementById("settings-btn").setAttribute("aria-expanded", "true");
+  if (layoutLive) dismissTutorial();             // the sheet is the tutorial's last stop
+}
+function closeSheet() {
+  sheet.classList.remove("open");
+  document.getElementById("sheet-backdrop").classList.remove("open");
+  document.getElementById("settings-btn").setAttribute("aria-expanded", "false");
+}
+document.getElementById("settings-btn").addEventListener("click", () =>
+  (sheet.classList.contains("open") ? closeSheet() : openSheet()));
+document.getElementById("sheet-backdrop").addEventListener("click", closeSheet);
+document.getElementById("sheet-done").addEventListener("click", closeSheet);
 applyLayout();
-for (const mq of [landscapeMQ, narrowMQ]) mq.addEventListener("change", applyLayout);
+narrowMQ.addEventListener("change", applyLayout);
 
 function applyTheme(name) {
   TH = THEMES[name];
@@ -1362,9 +1370,14 @@ function tutorialSteps() {
     steps.push({ target: () => betaSlider.thumb, side: "right", on: ["beta"],
       text: () => `Drag up to add phase modulation (\u03b2).` });
   }
-  steps.push({ target: q, side: mode === "landscape" ? "left" : "below", on: ["q"], text: () => qText });
-  steps.push({ target: () => optButton, side: mode === "landscape" ? "left" : "below", on: ["opt"],
+  const phone = mode === "portrait";
+  steps.push({ target: q, side: phone ? "left" : "below", on: ["q"], text: () => qText });
+  steps.push({ target: () => optButton, side: phone ? "left" : "below", on: ["opt"],
     text: () => `Find the \u0394 and \u03b2 that give the strongest beat at the chosen harmonic k, and glide there.` });
+  if (phone) {
+    steps.push({ target: () => document.getElementById("settings-btn"), side: "below", on: ["settings"],
+      text: () => `The harmonic k, fixed axes, dark mode and these tips are in here.` });
+  }
   return steps;
 }
 let tips = [];                                    // the bubble on screen (0 or 1 entries)
@@ -1458,11 +1471,12 @@ function restartTutorialForLayout() {        // layout changed mid-tutorial: reb
   tutorial.i = Math.max(0, tutorial.steps.findIndex((st) => st.on.some((k) => kinds.includes(k))));
   showStep(tutorial.i);
 }
-document.getElementById("show-tips").addEventListener("click", () => showTutorial());
+document.getElementById("show-tips").addEventListener("click", () => { closeSheet(); showTutorial(); });
 let tipsSeen = false;
 try { tipsSeen = localStorage.getItem(TUTORIAL_KEY) === "1"; } catch (e) { /* storage blocked */ }
-// on a phone opened upright the tutorial waits for the rotate screen (see closeGate)
-if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen) && !gateUp) setTimeout(showTutorial, TUTORIAL_DELAY_S * 1000);
+// first visit: the tips start shortly after load
+if (new URLSearchParams(location.search).get("tips") === "0") tipsSeen = true;   // ?tips=0: skip (testing)
+if (TUTORIAL_ON && !(TUTORIAL_ONCE && tipsSeen)) setTimeout(showTutorial, TUTORIAL_DELAY_S * 1000);
 
 // =============================================================================
 // ANIMATION LOOP (runs only while something is moving)
