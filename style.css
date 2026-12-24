@@ -205,6 +205,19 @@ svg#spec, svg#phasor {
 .thumb:hover { transform: scale(1.08); }
 .thumb.dragging { cursor: grabbing; transform: scale(1.14); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22); }
 .thumb:focus-visible { box-shadow: 0 0 0 4px rgba(31, 111, 209, 0.25), 0 1px 3px rgba(0, 0, 0, 0.18); }
+/* detuning slider with several rings: one dot per ring; the selected ring's dot on top, the
+   others fainter; a short shake when the last ring can't be removed */
+.thumb.sel { z-index: 2; }
+.thumb.other { opacity: 0.5; }
+.thumb.other:hover { opacity: 0.8; }
+.thumb.nope { animation: thumb-nope 320ms ease; }
+@keyframes thumb-nope {
+  0%, 100% { translate: 0 0; }
+  20% { translate: -4px 0; }
+  45% { translate: 4px 0; }
+  70% { translate: -2px 0; }
+}
+@media (prefers-reduced-motion: reduce) { .thumb.nope { animation: none; } }
 
 .bubble {
   position: absolute;

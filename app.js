@@ -40,6 +40,12 @@ const FLIP_MS = 260;                 // flip-card digit change: top flap falls, 
 const SPEC_HALF_SPAN_GHZ = 24.0;     // comb x axis is +/- this; detuning slider spans the same range
 const DETUNING_INIT_GHZ = 4 * F_MOD_GHZ;   // Delta/2pi at load: ring resonance on the n = -4 line (-10 GHz)
 const DETUNING_STEP_GHZ = 0.01;
+const RING_DOUBLE_TAP_MS = 320;      // detuning slider: two taps within this time add a ring (on the track)
+                                     // or remove one (on its dot); a single tap on the track moves the
+                                     // selected ring there after this delay
+const RING_DOUBLE_TAP_PX = 24;       // ... and within this distance of each other
+const RING_DRAG_START_PX = 5;        // finger / mouse travel that turns a press into a drag
+const RES_LINE_UNSELECTED_FRAC = 0.5; // several rings: unselected rings' resonance lines at this x the alpha
 const BETA_MIN = 0.0;
 const BETA_MAX = 6.0;
 const BETA_INIT = 1.0;
@@ -307,8 +313,23 @@ class Spring {
 // STATE AND PER-FRAME UPDATE
 // =============================================================================
 
+// One ring: { D: Spring (Delta/2pi, GHz), qi, ratio (Qi/Qe), gi, ge (field decay rates, rad/ns) }.
+// Several rings act on the comb in series (their transmissions multiply; see physics.js).
+function makeRing(Dghz, qi, ratio, rates = null) {
+  const r = { D: new Spring(Dghz), qi, ratio, gi: 0, ge: 0 };
+  if (rates) { r.gi = rates.gi; r.ge = rates.ge; } else ringRates(r);
+  return r;
+}
+function ringRates(r) {
+  const x = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi: r.qi, Qe: r.qi / r.ratio });
+  r.gi = x.gi; r.ge = x.ge;
+}
+
 const state = {
-  D: new Spring(DETUNING_INIT_GHZ),
+  rings: [makeRing(DETUNING_INIT_GHZ,
+                   GAMMA_I_GHZ == null ? QI : RATES.omegaR / (2 * RATES.gi),
+                   GAMMA_I_GHZ == null ? QRATIO_INIT : RATES.ge / RATES.gi, RATES)],
+  sel: 0,                   // index of the selected ring (the Q settings and the slider bubble show it)
   beta: new Spring(INTRO_FROM_BETA, BETA_INIT),
   k: HARMONIC_INIT,
   morph: null,              // { snap: Map(n -> [x, y]), t }
@@ -327,9 +348,12 @@ const state = {
   lastVerts: new Map(),     // phasor n -> displayed end vertex (data)
   scene: null,
 };
+Object.defineProperty(state, "D", { get: () => state.rings[state.sel].D });   // the selected ring's detuning
+const selRing = () => state.rings[state.sel];
 
-function computeModel(Dghz, beta, k) {
-  const cb = Physics.comb(beta, 2 * Math.PI * Dghz, OMEGA, RATES.gi, RATES.ge, N_TRUNC);
+// rings: [{ D (GHz), gi, ge, sel }]
+function computeModel(rings, beta, k) {
+  const cb = Physics.combRings(beta, rings.map((r) => ({ Delta: 2 * Math.PI * r.D, gi: r.gi, ge: r.ge })), OMEGA, N_TRUNC);
   const pairs = Physics.beatnotes(cb, k);
   let bmax = 0, sumAbs = 0, Bre = 0, Bim = 0;
   for (const { b } of pairs) {
@@ -337,7 +361,7 @@ function computeModel(Dghz, beta, k) {
     bmax = Math.max(bmax, a); sumAbs += a; Bre += b[0]; Bim += b[1];
   }
   const B0 = Physics.harmonic(cb, 0)[0];
-  return { cb, pairs, bmax, sumAbs, B: [Bre, Bim], B0, D: Dghz, beta, k };
+  return { cb, pairs, bmax, sumAbs, B: [Bre, Bim], B0, rings, beta, k };
 }
 
 function segmentsOverlap(a0, a1, b0, b1, distTol) {
@@ -356,12 +380,13 @@ function segmentsOverlap(a0, a1, b0, b1, distTol) {
 }
 
 function update(dt) {
-  state.D.step(dt);
+  for (const r of state.rings) r.D.step(dt);
   state.beta.step(dt);
-  let busy = state.D.busy(1e-4) || state.beta.busy(1e-5);
+  let busy = state.rings.some((r) => r.D.busy(1e-4)) || state.beta.busy(1e-5);
 
   const beta = clamp(state.beta.x, BETA_MIN, BETA_MAX);
-  const m = computeModel(state.D.x, beta, state.k);
+  const m = computeModel(state.rings.map((r, i) => ({ D: r.D.x, gi: r.gi, ge: r.ge, sel: i === state.sel })),
+                         beta, state.k);
 
   // --- colour ramp range: outermost order with significant unfiltered power ---
   let nSig = COLOR_N_FLOOR;
@@ -498,7 +523,7 @@ function update(dt) {
   if (Math.abs(state.ymax - yTgt) > 1e-4) busy = true;
 
   state.scene = {
-    spec: { D: m.D, lines, ymax: SPEC_YLIM ? SPEC_YLIM[1] : state.ymax,
+    spec: { rings: m.rings, lines, ymax: SPEC_YLIM ? SPEC_YLIM[1] : state.ymax,
             ymin: SPEC_YLIM ? SPEC_YLIM[0] : combFixed ? FIXED_COMB_YLIM[0] : 0 },
     ph: { view, arrows, Bp, half: state.view.goal, showResultant: SHOW_RESULTANT && m.sumAbs > 0 &&
           Math.hypot(m.B[0], m.B[1]) >= ZERO_TOL_REL * m.sumAbs, k: m.k },
@@ -571,7 +596,11 @@ function renderSpectrum(sc, pub, id, hv = null) {
     const d = PHONE_SMALL_PANEL_PAD * (lim[1] - lim[0]);
     return [lim[0] - d, lim[1] + d];
   };
-  const argAx = { name: "arg", top: g.ARG_TOP, h: g.ARGH, ylim: padLim(ARG_YLIM) };
+  // phase axis: each over-coupled ring adds 2 pi across the span
+  const nOver = Math.max(1, sc.rings.filter((r) => r.ge > r.gi).length);
+  const argTop = 2 * Math.PI * nOver;
+  const argAx = { name: "arg", top: g.ARG_TOP, h: g.ARGH,
+                  ylim: padLim([ARG_YLIM[0], argTop + (ARG_YLIM[1] - 2 * Math.PI)]) };
   const t2Ax = overlay ? combAx : { name: "t2", top: g.T2_TOP, h: g.T2H, ylim: padLim(T2_YLIM) };
   const axesList = overlay ? [combAx, argAx] : [t2Ax, combAx, argAx];
   const ys = (ax, v) => ax.top + (1 - (v - ax.ylim[0]) / (ax.ylim[1] - ax.ylim[0])) * ax.h;
@@ -581,14 +610,14 @@ function renderSpectrum(sc, pub, id, hv = null) {
     defs += `<clipPath id="${id}-clip-${ax.name}"><rect x="${g.L}" y="${ax.top - pad}" width="${g.PW}" height="${ax.h + pad}"/></clipPath>`;
   }
 
-  // ring transmission curves (from the displayed detuning)
+  // transmission curves of all the rings together (from the displayed detunings)
   const NPTS = 500;
+  const rr = sc.rings.map((r) => ({ Delta: 2 * Math.PI * r.D, gi: r.gi, ge: r.ge }));
   let dT2 = "", dArg = "";
   for (let i = 0; i < NPTS; i++) {
     const f = -X + (2 * X * i) / (NPTS - 1);
-    const delta = 2 * Math.PI * (sc.D + f);
-    const t = Physics.transmission(delta, RATES.gi, RATES.ge);
-    const ph = Physics.transmissionPhase(delta, RATES.gi, RATES.ge);
+    const t = Physics.transmissionRings(2 * Math.PI * f, rr);
+    const ph = Physics.transmissionPhaseRings(2 * Math.PI * f, rr);
     dT2 += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(t2Ax, t[0] * t[0] + t[1] * t[1]))}`;
     dArg += `${i ? "L" : "M"}${r2(xs(f))},${r2(ys(argAx, ph))}`;
   }
@@ -596,11 +625,13 @@ function renderSpectrum(sc, pub, id, hv = null) {
     `<path d="${dT2}" fill="none" stroke="${TH.t2}" stroke-opacity="${T2_ALPHA}" stroke-width="${T2_LW}" stroke-dasharray="${T2_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-${t2Ax.name})"/>` +
     `<path d="${dArg}" fill="none" stroke="${TH.arg}" stroke-opacity="${ARG_ALPHA}" stroke-width="${ARG_LW}" stroke-dasharray="${ARG_DASH}" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#${id}-clip-arg)"/>`;
 
-  // resonance marker in the comb axes
+  // resonance markers in the comb axes, one per ring (the selected one stronger when there are several)
   const comb = combAx;
-  const fr = -sc.D;
-  if (Math.abs(fr) <= X) {
-    layers.resonance += `<line x1="${r2(xs(fr))}" y1="${comb.top}" x2="${r2(xs(fr))}" y2="${comb.top + comb.h}" stroke="${TH.resLine}" stroke-opacity="${r2(RES_LINE_ALPHA * (hv && !pub ? 1 - hv.g : 1))}" stroke-width="${RES_LINE_LW}" stroke-dasharray="${RES_LINE_DASH}" stroke-linecap="round"/>`;
+  for (const ring of sc.rings) {
+    const fr = -ring.D;
+    if (Math.abs(fr) > X) continue;
+    const a = RES_LINE_ALPHA * (hv && !pub ? 1 - hv.g : 1) * (sc.rings.length > 1 && !ring.sel ? RES_LINE_UNSELECTED_FRAC : 1);
+    layers.resonance += `<line x1="${r2(xs(fr))}" y1="${comb.top}" x2="${r2(xs(fr))}" y2="${comb.top + comb.h}" stroke="${TH.resLine}" stroke-opacity="${r2(a)}" stroke-width="${RES_LINE_LW}" stroke-dasharray="${RES_LINE_DASH}" stroke-linecap="round"/>`;
   }
 
   // comb: filtered ball-and-stick, plus a bar at the pre-ring power
@@ -666,7 +697,10 @@ function renderSpectrum(sc, pub, id, hv = null) {
     }
     let yt;
     if (ax.name === "t2") yt = [[0, "0"], [0.5, "0.5"], [1, "1"]];
-    else if (ax.name === "arg") yt = [[0, "0"], [Math.PI, "\u03c0"], [2 * Math.PI, "2\u03c0"]];
+    else if (ax.name === "arg") {
+      yt = nOver === 1 ? [[0, "0"], [Math.PI, "\u03c0"], [2 * Math.PI, "2\u03c0"]]
+        : Array.from({ length: nOver + 1 }, (_, j) => [2 * Math.PI * j, j ? `${2 * j}\u03c0` : "0"]);
+    }
     else {
       const st = niceStep(ax.ylim[1] - ax.ylim[0], 4);
       yt = [];
@@ -901,16 +935,174 @@ function placeSliders() {
 
 const signed = (v, d = 2) => minus((v >= 0 ? "+" : "") + v.toFixed(d));
 
-const detSlider = createSlider(document.getElementById("det-slider"), {
-  vertical: false,
-  min: -SPEC_HALF_SPAN_GHZ, max: SPEC_HALF_SPAN_GHZ, step: DETUNING_STEP_GHZ, value: DETUNING_INIT_GHZ,
-  // the thumb sits over the resonance, which is at offset -Delta from the laser
-  toPos: (D) => (-D + SPEC_HALF_SPAN_GHZ) / (2 * SPEC_HALF_SPAN_GHZ),
-  fromPos: (p) => -(-SPEC_HALF_SPAN_GHZ + 2 * SPEC_HALF_SPAN_GHZ * p),
+// The detuning slider has one dot per ring, each over that ring's resonance (offset -Delta_j from
+// the laser). Drag a dot (or the track) to move a ring; tap a dot to select its ring (the Q
+// settings then set that ring); double-tap the track to add a ring there (it starts with the
+// selected ring's Qs); double-tap a dot to remove its ring (not the last one).
+function createRingSlider(root, o) {
+  // o: { min, max, step, label, format, onInput }
+  root.innerHTML = `<div class="track"></div><div class="hit"></div>
+    <div class="bubble"></div><div class="slider-label">${o.label}</div><div class="thumbs"></div>`;
+  root.classList.add("hslider");
+  const track = root.querySelector(".track"), bubble = root.querySelector(".bubble");
+  const thumbsEl = root.querySelector(".thumbs");
+  const X = o.max;
+  const toPos = (D) => (-D + X) / (2 * X);
+  const fromPos = (p) => -(-X + 2 * X * p);
+  const quant = (v) => clamp(Math.round(v / o.step) * o.step, o.min, o.max);
+  let thumbs = [];
+
+  function build() {
+    thumbsEl.innerHTML = "";
+    thumbs = state.rings.map(() => {
+      const t = document.createElement("div");
+      t.className = "thumb";
+      t.tabIndex = 0;
+      t.setAttribute("role", "slider");
+      t.setAttribute("aria-orientation", "horizontal");
+      t.setAttribute("aria-valuemin", o.min);
+      t.setAttribute("aria-valuemax", o.max);
+      t.addEventListener("focus", () => selectRing(+t.dataset.i));
+      t.addEventListener("keydown", (ev) => {
+        if (ev.key === "Delete" || ev.key === "Backspace") {
+          ev.preventDefault();
+          if (removeRing(+t.dataset.i)) thumbs[state.sel].focus({ preventScroll: true });
+          else nope(t);
+          return;
+        }
+        const dp = (o.step / (o.max - o.min)) * (ev.shiftKey ? 10 : 1);
+        let p = toPos(selRing().D.target);
+        if (ev.key === "ArrowRight" || ev.key === "ArrowUp") p += dp;
+        else if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") p -= dp;
+        else if (ev.key === "PageUp") p += 10 * dp;
+        else if (ev.key === "PageDown") p -= 10 * dp;
+        else if (ev.key === "Home") p = 0;
+        else if (ev.key === "End") p = 1;
+        else return;
+        ev.preventDefault();
+        o.onInput();
+        set(fromPos(clamp(p, 0, 1)));
+      });
+      thumbsEl.appendChild(t);
+      return t;
+    });
+  }
+  function draw() {
+    if (thumbs.length !== state.rings.length) build();
+    const multi = state.rings.length > 1;
+    state.rings.forEach((r, i) => {
+      const t = thumbs[i];
+      t.dataset.i = i;
+      t.style.left = `${toPos(r.D.target) * 100}%`;
+      t.classList.toggle("sel", i === state.sel);
+      t.classList.toggle("other", multi && i !== state.sel);
+      t.setAttribute("aria-valuenow", r.D.target.toFixed(2));
+      t.setAttribute("aria-label", multi
+        ? `Ring ${i + 1} of ${state.rings.length}: detuning Delta over 2 pi, GHz (dot marks the ring resonance)`
+        : "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)");
+    });
+    const r = selRing();
+    bubble.style.left = `${toPos(r.D.target) * 100}%`;
+    bubble.innerHTML = o.format(r.D.target);
+    thumbs[state.sel].setAttribute("aria-valuetext", bubble.textContent);
+  }
+  function set(v) {                                  // move the selected ring
+    const q = quant(v), r = selRing();
+    if (q === r.D.target) return;
+    r.D.target = q; draw(); wake();
+  }
+  function nope(t) {                                 // the last ring can't be removed: a short shake
+    t.classList.remove("nope"); void t.offsetWidth; t.classList.add("nope");
+  }
+  const posFromEvent = (ev) => {
+    const r = track.getBoundingClientRect();
+    return clamp((ev.clientX - r.left) / r.width, 0, 1);
+  };
+
+  let press = null;      // { x, kind: "thumb" | "track", moved } while the pointer is down
+  let lastTap = null;    // { t, kind, i, x }: the previous tap, for double taps
+  let jumpTimer = null;  // a single tap on the track moves the selected ring after the double-tap window
+  root.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    o.onInput();
+    const th = ev.target.closest(".thumb");
+    const kind = th ? "thumb" : "track", i = th ? +th.dataset.i : null;
+    const dbl = lastTap && ev.timeStamp - lastTap.t < RING_DOUBLE_TAP_MS && lastTap.kind === kind &&
+      (kind === "thumb" ? lastTap.i === i : Math.abs(ev.clientX - lastTap.x) < RING_DOUBLE_TAP_PX);
+    lastTap = null;
+    if (dbl) {
+      clearTimeout(jumpTimer); jumpTimer = null;
+      press = null;
+      if (kind === "thumb") { if (!removeRing(i)) nope(thumbs[state.sel]); }
+      else addRing(quant(fromPos(posFromEvent(ev))));
+      return;
+    }
+    if (th) { selectRing(i); thumbs[state.sel].focus({ preventScroll: true }); }
+    press = { x: ev.clientX, kind, moved: false };
+    try { root.setPointerCapture(ev.pointerId); } catch {}
+  });
+  root.addEventListener("pointermove", (ev) => {
+    if (!press) return;
+    if (!press.moved) {
+      if (Math.abs(ev.clientX - press.x) < RING_DRAG_START_PX) return;
+      press.moved = true;
+      clearTimeout(jumpTimer); jumpTimer = null;
+      thumbs[state.sel].classList.add("dragging");
+    }
+    set(fromPos(posFromEvent(ev)));
+  });
+  const end = (ev, cancelled) => {
+    if (!press) return;
+    const p = press;
+    press = null;
+    for (const t of thumbs) t.classList.remove("dragging");
+    if (cancelled || p.moved) return;
+    lastTap = { t: ev.timeStamp, kind: p.kind, i: p.kind === "thumb" ? state.sel : null, x: p.x };
+    if (p.kind === "track") {
+      const v = fromPos(posFromEvent(ev));
+      clearTimeout(jumpTimer);
+      jumpTimer = setTimeout(() => { jumpTimer = null; set(v); }, RING_DOUBLE_TAP_MS);
+    }
+  };
+  root.addEventListener("pointerup", (ev) => end(ev, false));
+  root.addEventListener("pointercancel", (ev) => end(ev, true));
+  draw();
+  return { set, get: () => selRing().D.target, draw, root, get thumb() { return thumbs[state.sel]; } };
+}
+
+function selectRing(i) {
+  if (i === state.sel || i == null || i >= state.rings.length) return;
+  state.sel = i;
+  stopGlide();
+  showRingParams(true);
+  detSlider.draw();
+  wake();
+}
+function addRing(Dghz) {
+  const s0 = selRing();
+  state.rings.push(makeRing(Dghz, s0.qi, s0.ratio, { gi: s0.gi, ge: s0.ge }));
+  state.sel = state.rings.length - 1;
+  stopGlide(); zoomAuto();
+  showRingParams(true);
+  detSlider.draw();
+  wake();
+}
+function removeRing(i) {
+  if (state.rings.length <= 1) return false;
+  state.rings.splice(i, 1);
+  if (state.sel > i || state.sel >= state.rings.length) state.sel = Math.max(0, state.sel - 1);
+  stopGlide(); zoomAuto();
+  showRingParams(true);
+  detSlider.draw();
+  wake();
+  return true;
+}
+
+const detSlider = createRingSlider(document.getElementById("det-slider"), {
+  min: -SPEC_HALF_SPAN_GHZ, max: SPEC_HALF_SPAN_GHZ, step: DETUNING_STEP_GHZ,
   label: "\u0394/2\u03c0",
   format: (D) => `<span class="bprefix">\u0394/2\u03c0 = </span><span class="pval">${signed(D)} GHz</span>`,
-  ariaLabel: "Detuning Delta over 2 pi, GHz (thumb marks the ring resonance)",
-  onChange: (D) => { state.D.target = D; wake(); },
   onInput: () => { stopGlide(); zoomAuto(); tutorialEvent("det"); },
 });
 const betaSlider = createSlider(document.getElementById("beta-slider"), {
@@ -1411,6 +1603,7 @@ function ledQ(q) {                        // { m: "8.00", e: "5" }
 function ledRatio(r) { return { m: (+r.toPrecision(3)).toPrecision(3) }; }   // 1.78, 0.0500, 12.0
 function textQ(q) { const { m, e } = ledQ(q); return `${m} \u00d7 10^${e}`; }
 
+// The Q settings show and set the selected ring's Qi and Qi/Qe (ring.qi, ring.ratio).
 const PARAMS = {
   qi:    { min: Q_MIN, max: Q_MAX, value: GAMMA_I_GHZ == null ? QI : RATES.omegaR / (2 * RATES.gi), led: ledQ, text: textQ,
            label: `<i>Q</i><sub>i</sub>`, aria: "Intrinsic Q" },
@@ -1421,9 +1614,23 @@ for (const P of Object.values(PARAMS)) P.init = P.value;   // exact start values
 const paramsEl = document.getElementById("params");
 
 function applyParams() {
-  const Qi = PARAMS.qi.value, Qe = Qi / PARAMS.ratio.value;
-  RATES = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi, Qe });
+  const r = selRing();
+  r.qi = PARAMS.qi.value; r.ratio = PARAMS.ratio.value;
+  ringRates(r);
   wake();
+}
+// another ring was selected (or added / removed): the Q displays turn to its values
+function showRingParams(animate) {
+  const r = selRing();
+  for (const key of ["qi", "ratio"]) {
+    const P = PARAMS[key], v = r[key];
+    if (v === P.value) continue;
+    P.value = v;
+    const el = paramsEl.querySelector(`[data-param="${key}"]`);
+    setFlip(el.querySelector(".flipdisp"), P.led(v), animate);
+    el.setAttribute("aria-valuenow", String(v));
+    el.setAttribute("aria-valuetext", P.text(v));
+  }
 }
 function setParam(key, v) {
   const P = PARAMS[key];
@@ -1559,12 +1766,14 @@ for (const [key, P] of Object.entries(PARAMS)) {
 // "MAXIMIZE |D_k|": optimum (Delta, beta) for the current Qi, Qi/Qe, k; sliders glide there
 // =============================================================================
 
-function absHarmonic(Dghz, J, k) {
-  // |D_k| for comb amplitudes J[n + N] (n = -N..N) at detuning Dghz
+function absHarmonic(Dghz, J, k, ring, other) {
+  // |D_k| for comb amplitudes J[n + N] (n = -N..N) with the given ring at detuning Dghz;
+  // other[n + N]: the other rings' combined transmission at line n (null if there are none)
   const N = (J.length - 1) / 2, D = 2 * Math.PI * Dghz;
   const cr = new Float64Array(J.length), ci = new Float64Array(J.length);
   for (let i = 0; i < J.length; i++) {
-    const t = Physics.transmission(D + (i - N) * OMEGA, RATES.gi, RATES.ge);
+    let t = Physics.transmission(D + (i - N) * OMEGA, ring.gi, ring.ge);
+    if (other) { const u = other[i]; t = [t[0] * u[0] - t[1] * u[1], t[0] * u[1] + t[1] * u[0]]; }
     cr[i] = J[i] * t[0]; ci[i] = J[i] * t[1];
   }
   let re = 0, im = 0;
@@ -1578,29 +1787,37 @@ function absHarmonic(Dghz, J, k) {
 const besselRow = (beta) => { const J = []; for (let n = -N_TRUNC; n <= N_TRUNC; n++) J.push(Physics.besselJ(n, beta)); return J; };
 
 function findOptimum(k) {
-  // |D_k(-Delta)| = |D_k(Delta)|, so search Delta >= 0 and mirror to the side the laser is on
-  const X = SPEC_HALF_SPAN_GHZ;
+  // Optimizes the selected ring's detuning and beta; any other rings stay where they are.
+  // One ring: |D_k(-Delta)| = |D_k(Delta)|, so search Delta >= 0 and mirror to the side the laser
+  // is on. Several rings: no such symmetry, so search the whole span.
+  const X = SPEC_HALF_SPAN_GHZ, ring = selRing();
+  const others = state.rings.filter((r) => r !== ring)
+    .map((r) => ({ Delta: 2 * Math.PI * r.D.target, gi: r.gi, ge: r.ge }));
+  const other = others.length
+    ? Array.from({ length: 2 * N_TRUNC + 1 }, (_, i) => Physics.transmissionRings((i - N_TRUNC) * OMEGA, others))
+    : null;
+  const Dlo = other ? -X : 0;
   let best = { D: 0, b: 0, f: -1 };
   for (let b = 0; b <= BETA_MAX + 1e-9; b += OPT_GRID_BETA_STEP) {
     const J = besselRow(b);
-    for (let D = 0; D <= X + 1e-9; D += OPT_GRID_D_STEP_GHZ) {
-      const f = absHarmonic(D, J, k);
+    for (let D = Dlo; D <= X + 1e-9; D += OPT_GRID_D_STEP_GHZ) {
+      const f = absHarmonic(D, J, k, ring, other);
       if (f > best.f) best = { D, b, f };
     }
   }
   // pattern-search refinement
-  const f = (D, b) => absHarmonic(D, besselRow(b), k);
+  const f = (D, b) => absHarmonic(D, besselRow(b), k, ring, other);
   let sD = OPT_GRID_D_STEP_GHZ, sB = OPT_GRID_BETA_STEP;
   while (sD > 1e-4) {
     let moved = false;
     for (const [dD, dB] of [[sD, 0], [-sD, 0], [0, sB], [0, -sB], [sD, sB], [-sD, -sB], [sD, -sB], [-sD, sB]]) {
-      const D = clamp(best.D + dD, 0, X), b = clamp(best.b + dB, BETA_MIN, BETA_MAX);
+      const D = clamp(best.D + dD, Dlo, X), b = clamp(best.b + dB, BETA_MIN, BETA_MAX);
       const v = f(D, b);
       if (v > best.f + 1e-13) { best = { D, b, f: v }; moved = true; break; }
     }
     if (!moved) { sD /= 2; sB /= 2; }
   }
-  const sign = state.D.target < 0 ? -1 : 1;
+  const sign = !other && state.D.target < 0 ? -1 : 1;
   return { D: sign * best.D, beta: best.b, absB: best.f };
 }
 
@@ -1631,7 +1848,7 @@ function glideTo(D1, b1) {
 const optButton = document.getElementById("optimize");
 function labelOptButton() { optButton.innerHTML = `Maximize |<i>D</i><sub>${state.k}</sub>|`; }
 labelOptButton();
-optButton.title = "Find the detuning and \u03b2 that maximize |D_k| for the current Qi, Qi/Qe and harmonic, and slide there";
+optButton.title = "Find the detuning (of the selected ring) and \u03b2 that maximize |D_k| for the current Qs and harmonic, and slide there";
 optButton.addEventListener("click", () => {
   zoomAuto();
   tutorialEvent("opt");
@@ -1679,10 +1896,12 @@ function tutorialSteps() {
   if (phone) {
     steps.push({ target: () => document.getElementById("dock"), side: "above", on: ["det", "beta"],
       pulse: () => [detSlider.thumb, betaSlider.thumb],
-      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to set the phase-modulation depth.` });
+      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to set the phase-modulation depth. Double-tap the \u0394 track to add another ring.` });
   } else {
     steps.push({ target: () => detSlider.thumb, side: "below", on: ["det"],
-      text: () => `Drag to detune the laser from the ring resonance (\u0394).` });
+      text: () => touch
+        ? `Drag to detune the laser from the ring resonance (\u0394). Double-tap the track to add another ring; double-tap a ring's dot to remove it.`
+        : `Drag to detune the laser from the ring resonance (\u0394). Double-click the track to add another ring; double-click a ring's dot to remove it.` });
     steps.push({ target: () => betaSlider.thumb, side: "right", on: ["beta"],
       text: () => `Drag to set the phase-modulation depth (\u03b2).` });
   }

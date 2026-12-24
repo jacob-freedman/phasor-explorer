@@ -7,6 +7,8 @@
  *   Delta = w_L - w_r   (Delta > 0: laser on the blue side of the resonance)
  *   t(d)  = (gamma_i - gamma_e - i d) / (gamma_i + gamma_e - i d),  d = w - w_r
  *   c_n   = J_n(beta) t(Delta + n Omega)
+ *   Several rings in series (each with its own Delta_j, gamma_i, gamma_e): the comb passes
+ *   through each in turn, so t -> prod_j t_j(Delta_j + n Omega) and arg t -> sum_j arg t_j.
  *   b_{n,k} = c_n conj(c_{n-k}),   D_k = sum_n b_{n,k}
  *   P(t)  = P0 [D_0 + sum_{k>=1} 2|D_k| cos(k Omega t - arg D_k)]
  * Units: angular rates in rad/ns, frequencies in GHz. Complex numbers are [re, im].
@@ -74,6 +76,35 @@ const Physics = (() => {
     return { n, J, t, c, N };
   }
 
+  /** Rings in series: rings = [{ Delta, gi, ge }]; field transmission at offset w from the laser
+   *  (rad/ns), t = prod_j t_j(Delta_j + w). */
+  function transmissionRings(w, rings) {
+    let re = 1, im = 0;
+    for (const r of rings) {
+      const t = transmission(r.Delta + w, r.gi, r.ge);
+      const a = re * t[0] - im * t[1];
+      im = re * t[1] + im * t[0]; re = a;
+    }
+    return [re, im];
+  }
+  /** Continuous arg of the series transmission: the sum of each ring's continuous phase. */
+  function transmissionPhaseRings(w, rings) {
+    let ph = 0;
+    for (const r of rings) ph += transmissionPhase(r.Delta + w, r.gi, r.ge);
+    return ph;
+  }
+
+  /** Comb after rings in series: like comb(), with t_n = prod_j t_j(Delta_j + n Omega). */
+  function combRings(beta, rings, Omega, N = truncationOrder(beta)) {
+    const n = [], J = [], t = [], c = [];
+    for (let m = -N; m <= N; m++) {
+      const j = besselJ(m, beta);
+      const tt = transmissionRings(m * Omega, rings);
+      n.push(m); J.push(j); t.push(tt); c.push([j * tt[0], j * tt[1]]);
+    }
+    return { n, J, t, c, N };
+  }
+
   /** Beatnotes b_{n,k} = c_n conj(c_{n-k}) for all n with n, n-k in range, increasing n. */
   function beatnotes(cb, k) {
     const { n, c } = cb, n0 = n[0], n1 = n[n.length - 1], out = [];
@@ -93,5 +124,6 @@ const Physics = (() => {
     return [re, im];
   }
 
-  return { besselJ, rates, transmission, transmissionPhase, truncationOrder, comb, beatnotes, harmonic };
+  return { besselJ, rates, transmission, transmissionPhase, transmissionRings, transmissionPhaseRings,
+           truncationOrder, comb, combRings, beatnotes, harmonic };
 })();
