@@ -64,6 +64,9 @@ const INTRO_FROM_BETA = 0.0;         // on load beta springs from here to BETA_I
 const OPT_GLIDE_S = 2.4;             // "Maximize |D_k|": each leg of the glide (beta first, then detuning)
 const OPT_GRID_D_STEP_GHZ = 0.1;     // optimizer coarse grid (then refined by pattern search)
 const OPT_GRID_BETA_STEP = 0.05;
+const OPT_MULTI_SAMPLES = 20000;     // several rings: scattered (beta, every ring's detuning) points scored, per ring ...
+const OPT_MULTI_STARTS = 40;         // ... and the best this many polished by pattern search
+const OPT_MULTI_SEED = 12345;        // fixed, so the answer never depends on the current settings
 const TUTORIAL_ON = true;            // show the slider tips on a first visit
 const TUTORIAL_ONCE = true;          // remember (localStorage) that the tips were seen
 const TUTORIAL_DELAY_S = 0.5;        // tips appear this long after load
@@ -1766,15 +1769,19 @@ for (const [key, P] of Object.entries(PARAMS)) {
 // "MAXIMIZE |D_k|": optimum (Delta, beta) for the current Qi, Qi/Qe, k; sliders glide there
 // =============================================================================
 
-function absHarmonic(Dghz, J, k, ring, other) {
-  // |D_k| for comb amplitudes J[n + N] (n = -N..N) with the given ring at detuning Dghz;
-  // other[n + N]: the other rings' combined transmission at line n (null if there are none)
-  const N = (J.length - 1) / 2, D = 2 * Math.PI * Dghz;
+function absHarmonic(Ds, J, k) {
+  // |D_k| for comb amplitudes J[n + N] (n = -N..N) with ring j at detuning Ds[j] (GHz)
+  const N = (J.length - 1) / 2, R = state.rings.length;
   const cr = new Float64Array(J.length), ci = new Float64Array(J.length);
   for (let i = 0; i < J.length; i++) {
-    let t = Physics.transmission(D + (i - N) * OMEGA, ring.gi, ring.ge);
-    if (other) { const u = other[i]; t = [t[0] * u[0] - t[1] * u[1], t[0] * u[1] + t[1] * u[0]]; }
-    cr[i] = J[i] * t[0]; ci[i] = J[i] * t[1];
+    let re = J[i], im = 0;
+    for (let j = 0; j < R; j++) {
+      const r = state.rings[j];
+      const t = Physics.transmission(2 * Math.PI * Ds[j] + (i - N) * OMEGA, r.gi, r.ge);
+      const a = re * t[0] - im * t[1];
+      im = re * t[1] + im * t[0]; re = a;
+    }
+    cr[i] = re; ci[i] = im;
   }
   let re = 0, im = 0;
   for (let i = k; i < J.length; i++) {           // b = c_n conj(c_{n-k})
@@ -1786,50 +1793,103 @@ function absHarmonic(Dghz, J, k, ring, other) {
 }
 const besselRow = (beta) => { const J = []; for (let n = -N_TRUNC; n <= N_TRUNC; n++) J.push(Physics.besselJ(n, beta)); return J; };
 
-function findOptimum(k) {
-  // Optimizes the selected ring's detuning and beta; any other rings stay where they are.
-  // One ring: |D_k(-Delta)| = |D_k(Delta)|, so search Delta >= 0 and mirror to the side the laser
-  // is on. Several rings: no such symmetry, so search the whole span.
-  const X = SPEC_HALF_SPAN_GHZ, ring = selRing();
-  const others = state.rings.filter((r) => r !== ring)
-    .map((r) => ({ Delta: 2 * Math.PI * r.D.target, gi: r.gi, ge: r.ge }));
-  const other = others.length
-    ? Array.from({ length: 2 * N_TRUNC + 1 }, (_, i) => Physics.transmissionRings((i - N_TRUNC) * OMEGA, others))
-    : null;
-  const Dlo = other ? -X : 0;
-  let best = { D: 0, b: 0, f: -1 };
-  for (let b = 0; b <= BETA_MAX + 1e-9; b += OPT_GRID_BETA_STEP) {
-    const J = besselRow(b);
-    for (let D = Dlo; D <= X + 1e-9; D += OPT_GRID_D_STEP_GHZ) {
-      const f = absHarmonic(D, J, k, ring, other);
-      if (f > best.f) best = { D, b, f };
-    }
-  }
-  // pattern-search refinement
-  const f = (D, b) => absHarmonic(D, besselRow(b), k, ring, other);
+// Pattern search from (Ds, b): step every coordinate up and down, keep any improvement, halve the
+// steps when nothing improves.
+function polish(start, f) {
+  const X = SPEC_HALF_SPAN_GHZ;
+  let best = { Ds: start.Ds.slice(), b: start.b, f: start.f };
   let sD = OPT_GRID_D_STEP_GHZ, sB = OPT_GRID_BETA_STEP;
   while (sD > 1e-4) {
     let moved = false;
-    for (const [dD, dB] of [[sD, 0], [-sD, 0], [0, sB], [0, -sB], [sD, sB], [-sD, -sB], [sD, -sB], [-sD, sB]]) {
-      const D = clamp(best.D + dD, Dlo, X), b = clamp(best.b + dB, BETA_MIN, BETA_MAX);
-      const v = f(D, b);
-      if (v > best.f + 1e-13) { best = { D, b, f: v }; moved = true; break; }
+    for (let c = 0; c <= best.Ds.length && !moved; c++) {
+      for (const dir of [1, -1]) {
+        const Ds = best.Ds.slice();
+        let b = best.b;
+        if (c < Ds.length) Ds[c] = clamp(Ds[c] + dir * sD, -X, X);
+        else b = clamp(b + dir * sB, BETA_MIN, BETA_MAX);
+        const v = f(Ds, b);
+        if (v > best.f + 1e-13) { best = { Ds, b, f: v }; moved = true; break; }
+      }
     }
     if (!moved) { sD /= 2; sB /= 2; }
   }
-  const sign = !other && state.D.target < 0 ? -1 : 1;
-  return { D: sign * best.D, beta: best.b, absB: best.f };
+  return best;
+}
+
+function findOptimum(k) {
+  // The beta and the detunings of all the rings that maximize |D_k|. Returns { Ds, beta, absB }.
+  const X = SPEC_HALF_SPAN_GHZ, R = state.rings.length;
+  const f = (Ds, b) => absHarmonic(Ds, besselRow(b), k);
+  let best;
+  if (R === 1) {
+    // One ring: |D_k(-Delta)| = |D_k(Delta)|, so grid-search Delta >= 0 and beta, refine, and
+    // mirror to the side the laser is on.
+    best = { Ds: [0], b: 0, f: -1 };
+    for (let b = 0; b <= BETA_MAX + 1e-9; b += OPT_GRID_BETA_STEP) {
+      const J = besselRow(b);
+      for (let D = 0; D <= X + 1e-9; D += OPT_GRID_D_STEP_GHZ) {
+        const v = absHarmonic([D], J, k);
+        if (v > best.f) best = { Ds: [D], b, f: v };
+      }
+    }
+    best = polish(best, (Ds, b) => f([Math.max(0, Ds[0])], b));
+    best.Ds[0] = Math.max(0, best.Ds[0]);
+    if (state.rings[0].D.target < 0) best.Ds[0] = -best.Ds[0];
+  } else {
+    // Several rings: too many dimensions for a grid. Score scattered points (a fixed pseudo-random
+    // set, beta snapped to a coarse grid so its Bessel row can be reused), then polish the best ones.
+    let seed = OPT_MULTI_SEED;
+    const rand = () => {                           // mulberry32
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const nB = Math.round(BETA_MAX / OPT_GRID_BETA_STEP);
+    const rows = [];
+    for (let i = 0; i <= nB; i++) rows.push(besselRow(i * OPT_GRID_BETA_STEP));
+    const top = [];                                // the best OPT_MULTI_STARTS, best first
+    for (let s = 0; s < OPT_MULTI_SAMPLES * R; s++) {
+      const bi = Math.floor(rand() * (nB + 1));
+      const Ds = Array.from({ length: R }, () => -X + 2 * X * rand());
+      const v = absHarmonic(Ds, rows[bi], k);
+      if (top.length < OPT_MULTI_STARTS || v > top[top.length - 1].f) {
+        top.push({ Ds, b: bi * OPT_GRID_BETA_STEP, f: v });
+        top.sort((p, q) => q.f - p.f);
+        if (top.length > OPT_MULTI_STARTS) top.pop();
+      }
+    }
+    best = { f: -1 };
+    for (const st of top) {
+      const p = polish(st, f);
+      if (p.f > best.f) best = p;
+    }
+    // D_k is unchanged if every detuning changes sign: keep the selected ring on its current side
+    const sel = state.sel;
+    if (Math.sign(best.Ds[sel]) !== Math.sign(state.rings[sel].D.target) && state.rings[sel].D.target !== 0) {
+      best.Ds = best.Ds.map((D) => -D);
+    }
+  }
+  return { Ds: best.Ds, beta: best.b, absB: best.f };
 }
 
 let glide = null;
 function stopGlide() { glide = null; }
-function glideTo(D1, b1) {
-  if (REDUCED_MOTION) { betaSlider.set(b1); detSlider.set(D1); return; }
-  // beta first, then detuning; a leg with nothing to move is skipped
+// Ds: target detuning of every ring (GHz)
+function setRingTargets(Ds) {
+  const q = (v) => clamp(Math.round(v / DETUNING_STEP_GHZ) * DETUNING_STEP_GHZ, -SPEC_HALF_SPAN_GHZ, SPEC_HALF_SPAN_GHZ);
+  state.rings.forEach((r, j) => { r.D.target = q(Ds[j]); });
+  detSlider.draw(); wake();
+}
+function glideTo(Ds1, b1) {
+  if (REDUCED_MOTION) { betaSlider.set(b1); setRingTargets(Ds1); return; }
+  // beta first, then the detunings (all rings together); a leg with nothing to move is skipped
   const legs = [];
-  const b0 = betaSlider.get(), D0 = detSlider.get();
+  const b0 = betaSlider.get(), Ds0 = state.rings.map((r) => r.D.target);
   if (Math.abs(b1 - b0) >= BETA_STEP / 2) legs.push((e) => betaSlider.set(b0 + (b1 - b0) * e));
-  if (Math.abs(D1 - D0) >= DETUNING_STEP_GHZ / 2) legs.push((e) => detSlider.set(D0 + (D1 - D0) * e));
+  if (Ds1.some((D, j) => Math.abs(D - Ds0[j]) >= DETUNING_STEP_GHZ / 2)) {
+    legs.push((e) => setRingTargets(Ds0.map((D, j) => D + (Ds1[j] - D) * e)));
+  }
   if (!legs.length) return;
   glide = { t: 0, last: null };
   const g = glide;
@@ -1848,12 +1908,12 @@ function glideTo(D1, b1) {
 const optButton = document.getElementById("optimize");
 function labelOptButton() { optButton.innerHTML = `Maximize |<i>D</i><sub>${state.k}</sub>|`; }
 labelOptButton();
-optButton.title = "Find the detuning (of the selected ring) and \u03b2 that maximize |D_k| for the current Qs and harmonic, and slide there";
+optButton.title = "Find the detunings of all the rings and the \u03b2 that maximize |D_k| for the current Qs and harmonic, and slide there";
 optButton.addEventListener("click", () => {
   zoomAuto();
   tutorialEvent("opt");
   const o = findOptimum(state.k);
-  glideTo(o.D, o.beta);
+  glideTo(o.Ds, o.beta);
 });
 
 // =============================================================================
