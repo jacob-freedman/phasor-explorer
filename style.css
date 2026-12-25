@@ -362,6 +362,27 @@ svg#spec, svg#phasor {
   padding: 0 14px;
   color: var(--param);
 }
+/* ---------- trace mode (desktop): Clear slides out from behind the Trace button ---------- */
+.opt-cell { gap: 10px; }
+.trace-group { position: relative; display: flex; }
+.trace-btn, .trace-clear { height: 44px; border-radius: 10px; padding: 0 14px; white-space: nowrap; }
+.trace-btn { position: relative; z-index: 1; }
+.trace-group.on .trace-btn { border-color: var(--accent); color: var(--accent); }
+.trace-clear {
+  position: absolute;
+  left: calc(100% + 10px); top: 0;     /* its open place, just right of Trace */
+  opacity: 0;
+  transform: translateX(-75%) scale(0.6);   /* closed: tucked behind Trace */
+  pointer-events: none;
+  transition: transform var(--trace-clear-ms, 240ms) cubic-bezier(0.3, 0.7, 0.3, 1),
+              opacity var(--trace-clear-ms, 240ms) ease, border-color 160ms ease;
+}
+.trace-group.on .trace-clear {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.trace-group.on .trace-clear:active { transform: translateY(1px); }
 .icon-btn { width: 32px; padding-left: 0; padding-right: 0; text-align: center; font-weight: 600; }
 
 /* ---------- first-visit tips ---------- */

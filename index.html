@@ -14,7 +14,7 @@
   <meta property="og:image:width" content="2400">
   <meta property="og:image:height" content="1260">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="style.css?v=5ac12e41">
+  <link rel="stylesheet" href="style.css?v=0ee171d7">
 </head>
 <body>
   <header class="top">
@@ -59,7 +59,12 @@
 
     <!-- row 3 (desktop): the Maximize button sits under the phasor panel; on a phone app.js
          moves it into the bar above the spectrum -->
-    <div class="cell opt-cell"></div>
+    <div class="cell opt-cell">
+      <div class="trace-group">
+        <button type="button" class="btn trace-btn" id="trace" aria-pressed="false">Trace</button>
+        <button type="button" class="btn trace-clear" id="trace-clear" tabindex="-1" aria-hidden="true">Clear</button>
+      </div>
+    </div>
   </main>
 
   <!-- phone only: settings sheet (the header controls are moved into it) -->
@@ -76,6 +81,6 @@
   </div>
 
   <script src="physics.js?v=5153ea14"></script>
-  <script src="app.js?v=5475250c"></script>
+  <script src="app.js?v=ab291b28"></script>
 </body>
 </html>

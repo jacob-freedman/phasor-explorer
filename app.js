@@ -151,7 +151,7 @@ const THEME_INIT = "dark";
 const THEMES = {
   light: {
     axes: "#000000", text: "#1d1d1f", grid: "#000000", origin: "#000000", unitCircle: "#000000",
-    t2: "#6a3d9a", arg: "#6a3d9a", resLine: "#000000", resultant: "#808080",
+    t2: "#6a3d9a", arg: "#6a3d9a", resLine: "#000000", resultant: "#808080", trace: "#c47a00",
     negNear: "#e0302a",   // n = -1
     negFar: "#5c0a1e",    // outermost significant lower sideband (maroon)
     carrier: "#2e9e44",   // n = 0
@@ -160,7 +160,7 @@ const THEMES = {
   },
   dark: {
     axes: "#80858e", text: "#a9aeb6", grid: "#9aa0a8", origin: "#9aa0a8", unitCircle: "#9aa0a8",
-    t2: "#a487cf", arg: "#a487cf", resLine: "#b0b5bd", resultant: "#7d828b",
+    t2: "#a487cf", arg: "#a487cf", resLine: "#b0b5bd", resultant: "#7d828b", trace: "#f0b54a",
     negNear: "#ff5d52", negFar: "#b2324f", carrier: "#46c46b", posNear: "#4f9dff", posFar: "#b56ced",
   },
 };
@@ -195,7 +195,18 @@ const OUTSIDE_SHADE_ON = true;
 const OUTSIDE_SHADE_COLOR = { light: "#000000", dark: "#000000" };
 const OUTSIDE_SHADE_ALPHA = { light: 0.07, dark: 0.28 };
 const OUTSIDE_SHADE_FADE = [0.8, 0.97];
-const Z_ORDER_PHASOR = ["outside", "grid", "origin", "unit", "arrows", "resultant"];   // frame always on top
+// --- Trace mode (desktop): the path of the D_k tip as parameters change --------------------
+// Each harmonic keeps its own trace; traces of the other harmonics stay drawn (fainter, labelled)
+// until the trace button is turned off or Clear is pressed.
+const TRACE_LW = 1.8;
+const TRACE_ALPHA = 0.95;             // the shown harmonic's trace
+const TRACE_OTHER_ALPHA = 0.35;       // traces recorded at other harmonics
+const TRACE_DASH = "";
+const TRACE_MIN_STEP_FRAC = 0.002;    // a new point once the tip moves this fraction of the view half-width
+const TRACE_DRAW_MIN_PX = 0.75;       // drawing skips points closer than this (viewBox px) to the last one
+const TRACE_MAX_POINTS = 20000;       // all traces together; the oldest points are dropped beyond this
+const TRACE_CLEAR_MS = 240;           // the Clear button sliding out of / back into the trace button
+const Z_ORDER_PHASOR = ["outside", "grid", "origin", "unit", "trace", "arrows", "resultant"];   // frame always on top
 const Z_ORDER_SPECTRUM = ["grid", "resonance", "curves", "stems", "bars", "hover", "frame"];
 
 // =============================================================================
@@ -349,6 +360,7 @@ const state = {
     ? PHONE_FIXED_LIMITS_INIT : FIXED_LIMITS_INIT,   // fixed axis limits (toggle)
   viewFixed: null,          // mode the view goal was last set in
   lastVerts: new Map(),     // phasor n -> displayed end vertex (data)
+  trace: { on: false, segs: [], lastK: null, count: 0 },   // segs: [{ k, pts: [[re, im], ...] }]
   scene: null,
 };
 Object.defineProperty(state, "D", { get: () => state.rings[state.sel].D });   // the selected ring's detuning
@@ -479,6 +491,7 @@ function update(dt) {
   const vt = 1e-3 * v.half;
   if (Math.abs(v.half - v.goal) > vt || Math.abs(v.cx - cxG) > vt || Math.abs(v.cy - cyG) > vt) busy = true;
   const view = currentView(v);
+  recordTrace(m.k, m.B);
 
   // --- overlap offsets (px), smoothed ---
   const toPx = (p) => [PH.L + (p[0] - view.x0) * view.scale, PH.T + (view.y1 - p[1]) * view.scale];
@@ -554,6 +567,29 @@ function update(dt) {
   }
 
   return busy;
+}
+
+// trace mode is desktop only: on the phone nothing is recorded or drawn (the trace is kept)
+function traceActive() { return state.trace.on && document.documentElement.dataset.layout !== "portrait"; }
+function recordTrace(k, B) {
+  if (!traceActive()) return;
+  const t = state.trace;
+  if (t.lastK !== k) { t.segs.push({ k, pts: [] }); t.lastK = k; }   // new harmonic: a new piece
+  const pts = t.segs[t.segs.length - 1].pts, last = pts[pts.length - 1];
+  if (last && Math.hypot(B[0] - last[0], B[1] - last[1]) < TRACE_MIN_STEP_FRAC * state.view.goal) return;
+  pts.push([B[0], B[1]]);
+  if (++t.count <= TRACE_MAX_POINTS) return;
+  const drop = Math.ceil(TRACE_MAX_POINTS / 10);       // drop the oldest tenth at once
+  while (t.count > TRACE_MAX_POINTS - drop && t.segs.length) {
+    const s0 = t.segs[0], n = Math.min(s0.pts.length, t.count - (TRACE_MAX_POINTS - drop));
+    s0.pts.splice(0, n); t.count -= n;
+    if (!s0.pts.length) t.segs.shift();
+  }
+  if (!t.segs.length) t.lastK = null;
+}
+function clearTrace() {
+  const t = state.trace;
+  t.segs = []; t.lastK = null; t.count = 0;
 }
 
 function currentView(v) {
@@ -760,7 +796,7 @@ function renderPhasor(sc, pub, id, hv = null) {
   const { view } = sc;
   const X = (x) => PH.L + (x - view.x0) * view.scale;
   const Y = (y) => PH.T + (view.y1 - y) * view.scale;
-  const layers = { outside: "", grid: "", origin: "", unit: "", arrows: "", resultant: "", frame: "" };
+  const layers = { outside: "", grid: "", origin: "", unit: "", trace: "", arrows: "", resultant: "", frame: "" };
   const x1px = PH.L + PH.S, y1px = PH.T + PH.S;
   const defs = `<clipPath id="${id}-clip-ph"><rect x="${PH.L}" y="${PH.T}" width="${PH.S}" height="${PH.S}"/></clipPath>`;
 
@@ -804,6 +840,28 @@ function renderPhasor(sc, pub, id, hv = null) {
   }
   if (UNIT_CIRCLE_ON) {
     layers.unit += `<circle cx="${r2(X(0))}" cy="${r2(Y(0))}" r="${r2(view.scale)}" fill="none" stroke="${TH.unitCircle}" stroke-opacity="${UNIT_CIRCLE_ALPHA}" stroke-width="${UNIT_CIRCLE_LW}" stroke-dasharray="${UNIT_CIRCLE_DASH}"/>`;
+  }
+  if (traceActive()) {
+    const lastOf = new Map();                        // harmonic -> its newest point (for the label)
+    for (const sg of state.trace.segs) {
+      let d = "", px = null, py = null;
+      for (const p of sg.pts) {
+        const qx = X(p[0]), qy = Y(p[1]);
+        if (px != null && Math.hypot(qx - px, qy - py) < TRACE_DRAW_MIN_PX) continue;
+        d += `${d ? "L" : "M"}${r2(qx)} ${r2(qy)}`; px = qx; py = qy;
+      }
+      const lp = sg.pts[sg.pts.length - 1];
+      if (lp) lastOf.set(sg.k, lp);
+      if (!d.includes("L")) continue;
+      const a = sg.k === sc.k ? TRACE_ALPHA : TRACE_OTHER_ALPHA;
+      layers.trace += `<path d="${d}" fill="none" stroke="${TH.trace}" stroke-opacity="${a}" stroke-width="${TRACE_LW}" ` +
+        `stroke-linejoin="round" stroke-linecap="round"${TRACE_DASH ? ` stroke-dasharray="${TRACE_DASH}"` : ""}/>`;
+    }
+    for (const [k, p] of lastOf) {                   // name the traces of the other harmonics
+      if (k === sc.k) continue;
+      layers.trace += text(X(p[0]) + 6, Y(p[1]) - 6, `<tspan font-style="italic">D</tspan>${SUB(k, "")}`, "start",
+        `fill-opacity="${Math.min(1, 2 * TRACE_OTHER_ALPHA)}" style="fill:${TH.trace}"`);
+    }
   }
   let hits = "";
   for (const a of sc.arrows) {
@@ -1184,7 +1242,7 @@ function applyLayout() {
     document.querySelector(".det-cell").appendChild(det);
     document.querySelector(".beta-cell").appendChild(beta);
     document.querySelector(".top").appendChild(controls);
-    document.querySelector(".opt-cell").appendChild(document.getElementById("optimize"));
+    document.querySelector(".opt-cell").prepend(document.getElementById("optimize"));
     closeSheet();
   }
   betaSlider.setVertical(mode !== "portrait");
@@ -1915,6 +1973,25 @@ optButton.addEventListener("click", () => {
   const o = findOptimum(state.k);
   glideTo(o.Ds, o.beta);
 });
+
+// "TRACE" (desktop): records the D_k tip; Clear slides out of the button while it is on.
+// Turning it off erases every trace and tucks Clear back in.
+const traceButton = document.getElementById("trace");
+const traceClear = document.getElementById("trace-clear");
+document.querySelector(".trace-group").style.setProperty("--trace-clear-ms", `${REDUCED_MOTION ? 0 : TRACE_CLEAR_MS}ms`);
+traceButton.title = "Trace the path of the D_k tip as you change the parameters";
+traceClear.title = "Erase the traces (tracing stays on)";
+function setTrace(on) {
+  state.trace.on = on;
+  clearTrace();
+  traceButton.setAttribute("aria-pressed", String(on));
+  traceButton.parentElement.classList.toggle("on", on);
+  traceClear.tabIndex = on ? 0 : -1;
+  traceClear.setAttribute("aria-hidden", String(!on));
+  update(0); render();
+}
+traceButton.addEventListener("click", () => setTrace(!state.trace.on));
+traceClear.addEventListener("click", () => { clearTrace(); update(0); render(); });
 
 // =============================================================================
 // FIRST-VISIT TIPS pointing at the two sliders
