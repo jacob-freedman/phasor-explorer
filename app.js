@@ -47,7 +47,10 @@ const RING_DOUBLE_TAP_PX = 24;       // ... and within this distance of each oth
 const RING_DRAG_START_PX = 5;        // finger / mouse travel that turns a press into a drag
 const RES_LINE_UNSELECTED_FRAC = 0.5; // several rings: unselected rings' resonance lines at this x the alpha
 const BETA_MIN = 0.0;
-const BETA_MAX = 6.0;
+const BETA_MAX_INIT = 6.0;           // top of the beta slider at load; double-click / double-tap the beta
+                                     // dot to type another
+const BETA_MAX_RANGE = [0.5, 20.0];  // allowed values of that maximum
+const BETA_RESCALE_MS = 300;         // the beta dot sliding to its place on the new scale
 const BETA_INIT = 1.0;
 const BETA_STEP = 0.01;
 const HARMONICS = [1, 2, 3, 4, 5, 6];
@@ -269,7 +272,8 @@ setGeometry("desktop");
 let RATES = Physics.rates({ wavelengthNm: WAVELENGTH_NM, Qi: QI, Qe: QE,
                               gammaIGHz: GAMMA_I_GHZ, gammaEGHz: GAMMA_E_GHZ });
 const OMEGA = 2 * Math.PI * F_MOD_GHZ;
-const N_TRUNC = Physics.truncationOrder(BETA_MAX);
+let betaMax = BETA_MAX_INIT;          // current top of the beta slider
+let N_TRUNC = Physics.truncationOrder(betaMax);
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // =============================================================================
@@ -403,7 +407,7 @@ function update(dt) {
   state.beta.step(dt);
   let busy = state.rings.some((r) => r.D.busy(1e-4)) || state.beta.busy(1e-5);
 
-  const beta = clamp(state.beta.x, BETA_MIN, BETA_MAX);
+  const beta = clamp(state.beta.x, BETA_MIN, betaMax);
   const m = computeModel(state.rings.map((r, i) => ({ D: r.D.x, gi: r.gi, ge: r.ge, sel: i === state.sel })),
                          beta, state.k);
 
@@ -962,10 +966,12 @@ function createSlider(root, o) {
   let value = o.value;
 
   const quant = (v) => clamp(Math.round(v / o.step) * o.step, o.min, o.max);
+  let editing = false;                 // the bubble holds an editor (o.onThumbDoubleTap): leave it alone
   function draw() {
     const p = o.toPos(value);
     if (o.vertical) { thumb.style.top = `${(1 - p) * 100}%`; bubble.style.top = `${(1 - p) * 100}%`; }
     else { thumb.style.left = `${p * 100}%`; bubble.style.left = `${p * 100}%`; }
+    if (editing) return;
     bubble.innerHTML = o.format(value);
     thumb.setAttribute("aria-valuenow", value.toFixed(2));
     thumb.setAttribute("aria-valuetext", bubble.textContent);
@@ -981,8 +987,18 @@ function createSlider(root, o) {
                       : clamp((ev.clientX - r.left) / r.width, 0, 1);
   }
   let dragging = false;
+  // two presses on the thumb close together in time and place: o.onThumbDoubleTap, on the release
+  let lastThumbTap = { t: -1e9, x: 0, y: 0 }, dblPending = false;
   root.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0) return;
+    if (editing) return;
+    if (o.onThumbDoubleTap && thumb.contains(ev.target)) {
+      const now = performance.now();
+      const dbl = now - lastThumbTap.t < RING_DOUBLE_TAP_MS &&
+        Math.hypot(ev.clientX - lastThumbTap.x, ev.clientY - lastThumbTap.y) < RING_DOUBLE_TAP_PX;
+      lastThumbTap = dbl ? { t: -1e9, x: 0, y: 0 } : { t: now, x: ev.clientX, y: ev.clientY };
+      if (dbl) { dblPending = true; ev.preventDefault(); return; }   // the value stays where it is
+    }
     if (o.onInput) o.onInput();
     dragging = true; root.setPointerCapture(ev.pointerId);
     thumb.classList.add("dragging"); thumb.focus({ preventScroll: true });
@@ -990,9 +1006,13 @@ function createSlider(root, o) {
   });
   root.addEventListener("pointermove", (ev) => { if (dragging) set(o.fromPos(posFromEvent(ev))); });
   const end = () => { dragging = false; thumb.classList.remove("dragging"); };
-  root.addEventListener("pointerup", end);
+  root.addEventListener("pointerup", (ev) => {
+    end();
+    if (dblPending) { dblPending = false; o.onThumbDoubleTap(); }   // on the release: iOS lets it focus a field
+  });
   root.addEventListener("pointercancel", end);
   thumb.addEventListener("keydown", (ev) => {
+    if (o.onThumbDoubleTap && ev.key === "Enter") { ev.preventDefault(); o.onThumbDoubleTap(); return; }
     const dp = (o.step / (o.max - o.min)) * (ev.shiftKey ? 10 : 1);
     let p = o.toPos(value);
     if (ev.key === "ArrowRight" || ev.key === "ArrowUp") p += dp;
@@ -1008,7 +1028,20 @@ function createSlider(root, o) {
   });
   orient();
   draw();
-  return { set, get: () => value, thumb, root,
+  // new top of the range: the value is clamped into it, and the thumb slides to its new place
+  function setMax(m) {
+    o.max = m;
+    thumb.setAttribute("aria-valuemax", m);
+    root.style.setProperty("--rescale-ms", `${BETA_RESCALE_MS}ms`);
+    root.classList.add("rescale");
+    clearTimeout(setMax.timer);
+    setMax.timer = setTimeout(() => root.classList.remove("rescale"), BETA_RESCALE_MS + 50);
+    const q = quant(value);
+    if (q !== value) { value = q; o.onChange(value); }
+    draw();
+  }
+  return { set, get: () => value, thumb, root, bubble, setMax,
+           setEditing: (on) => { editing = on; bubble.classList.toggle("editing", on); if (!on) draw(); },
            setVertical: (v) => { if (!!v === !!o.vertical) return; o.vertical = v; orient(); draw(); } };
 }
 
@@ -1202,15 +1235,51 @@ const detSlider = createRingSlider(document.getElementById("det-slider"), {
 });
 const betaSlider = createSlider(document.getElementById("beta-slider"), {
   vertical: true,
-  min: BETA_MIN, max: BETA_MAX, step: BETA_STEP, value: BETA_INIT,
-  toPos: (b) => (b - BETA_MIN) / (BETA_MAX - BETA_MIN),
-  fromPos: (p) => BETA_MIN + p * (BETA_MAX - BETA_MIN),
+  min: BETA_MIN, max: betaMax, step: BETA_STEP, value: BETA_INIT,
+  toPos: (b) => (b - BETA_MIN) / (betaMax - BETA_MIN),
+  fromPos: (p) => BETA_MIN + p * (betaMax - BETA_MIN),
   label: "\u03b2",
   format: (b) => `<span class="pval">${b.toFixed(2)} rad</span>`,
   ariaLabel: "Modulation depth beta, radians",
   onChange: (b) => { state.beta.target = b; wake(); },
   onInput: () => { stopGlide(); zoomAuto(); tutorialEvent("beta"); },
+  onThumbDoubleTap: () => editBetaMax(),
 });
+betaSlider.thumb.title = "Double-click to change the maximum \u03b2";
+// Edit the top of the beta slider in its bubble: Enter or clicking away applies, Escape cancels.
+// A value outside BETA_MAX_RANGE is brought into it.
+function editBetaMax() {
+  if (betaSlider.bubble.classList.contains("editing")) return;
+  stopGlide();
+  betaSlider.setEditing(true);
+  const b = betaSlider.bubble;
+  b.innerHTML = `<label><span class="bm-k"><span class="bm-b">\u03b2 </span>max</span><input type="text" ` +
+    `inputmode="decimal" enterkeyhint="done" aria-label="Maximum beta, radians" value="${+betaMax.toFixed(2)}">` +
+    `<span class="bm-u">rad</span></label>`;
+  const inp = b.querySelector("input");
+  let done = false;
+  const finish = (apply) => {
+    if (done) return;
+    done = true;
+    const v = parseFloat(inp.value.replace(",", "."));
+    betaSlider.setEditing(false);
+    if (apply && Number.isFinite(v)) setBetaMax(v);
+    betaSlider.thumb.focus({ preventScroll: true });
+  };
+  inp.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+    else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+  });
+  inp.addEventListener("blur", () => finish(true));
+  inp.focus({ preventScroll: true });
+  inp.select();
+}
+function setBetaMax(v) {
+  betaMax = +clamp(v, BETA_MAX_RANGE[0], BETA_MAX_RANGE[1]).toFixed(2);
+  N_TRUNC = Physics.truncationOrder(betaMax);
+  betaSlider.setMax(betaMax);
+  update(0); render(); wake();
+}
 // --- layouts: desktop / phone (one screen; sliders in a bottom dock, settings in a sheet) ---
 const narrowMQ = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`);
 const coarseMQ = window.matchMedia("(pointer: coarse)");
@@ -1898,7 +1967,7 @@ function polish(start, f) {
         const Ds = best.Ds.slice();
         let b = best.b;
         if (c < Ds.length) Ds[c] = clamp(Ds[c] + dir * sD, -X, X);
-        else b = clamp(b + dir * sB, BETA_MIN, BETA_MAX);
+        else b = clamp(b + dir * sB, BETA_MIN, betaMax);
         const v = f(Ds, b);
         if (v > best.f + 1e-13) { best = { Ds, b, f: v }; moved = true; break; }
       }
@@ -1917,7 +1986,7 @@ function findOptimum(k) {
     // One ring: |D_k(-Delta)| = |D_k(Delta)|, so grid-search Delta >= 0 and beta, refine, and
     // mirror to the side the laser is on.
     best = { Ds: [0], b: 0, f: -1 };
-    for (let b = 0; b <= BETA_MAX + 1e-9; b += OPT_GRID_BETA_STEP) {
+    for (let b = 0; b <= betaMax + 1e-9; b += OPT_GRID_BETA_STEP) {
       const J = besselRow(b);
       for (let D = 0; D <= X + 1e-9; D += OPT_GRID_D_STEP_GHZ) {
         const v = absHarmonic([D], J, k);
@@ -1937,7 +2006,7 @@ function findOptimum(k) {
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    const nB = Math.round(BETA_MAX / OPT_GRID_BETA_STEP);
+    const nB = Math.round(betaMax / OPT_GRID_BETA_STEP);
     const rows = [];
     for (let i = 0; i <= nB; i++) rows.push(besselRow(i * OPT_GRID_BETA_STEP));
     const top = [];                                // the best OPT_MULTI_STARTS, best first
@@ -2067,14 +2136,16 @@ function tutorialSteps() {
   if (phone) {
     steps.push({ target: () => document.getElementById("dock"), side: "above", on: ["det", "beta"],
       pulse: () => [detSlider.thumb, betaSlider.thumb],
-      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to set the phase-modulation depth. Double-tap the \u0394 track to add another ring.` });
+      text: () => `Drag \u0394 to detune the laser from the ring resonance, and \u03b2 to set the phase-modulation depth. Double-tap the \u0394 track to add another ring, or the \u03b2 dot to change its maximum.` });
   } else {
     steps.push({ target: () => detSlider.thumb, side: "below", on: ["det"],
       text: () => touch
         ? `Drag to detune the laser from the ring resonance (\u0394). Double-tap the track to add another ring; double-tap a ring's dot to remove it.`
         : `Drag to detune the laser from the ring resonance (\u0394). Double-click the track to add another ring; double-click a ring's dot to remove it.` });
     steps.push({ target: () => betaSlider.thumb, side: "right", on: ["beta"],
-      text: () => `Drag to set the phase-modulation depth (\u03b2).` });
+      text: () => touch
+        ? `Drag to set the phase-modulation depth (\u03b2). Double-tap the dot to change the maximum.`
+        : `Drag to set the phase-modulation depth (\u03b2). Double-click the dot to change the maximum.` });
   }
   steps.push({ target: flip("qi"), side: "below", on: ["qi"],
     text: () => touch || phone
