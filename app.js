@@ -203,6 +203,10 @@ const TRACE_ALPHA = 0.95;             // the shown harmonic's trace
 const TRACE_OTHER_ALPHA = 0.35;       // traces recorded at other harmonics
 const TRACE_DASH = "";
 const TRACE_MIN_STEP_FRAC = 0.002;    // a new point once the tip moves this fraction of the view half-width
+const TRACE_FILL_STEP_FRAC = 0.004;  // between two frames, D_k is also computed at in-between parameters
+                                      // (halving the step) until the points are at most this fraction of
+                                      // the view half-width apart, so a fast slider move still traces finely
+const TRACE_FILL_MAX_DEPTH = 9;       // ... at most 2^this sub-steps per frame
 const TRACE_DRAW_MIN_PX = 0.75;       // drawing skips points closer than this (viewBox px) to the last one
 const TRACE_MAX_POINTS = 20000;       // all traces together; the oldest points are dropped beyond this
 const TRACE_CLEAR_MS = 240;           // the Clear button sliding out of / back into the trace button
@@ -491,7 +495,7 @@ function update(dt) {
   const vt = 1e-3 * v.half;
   if (Math.abs(v.half - v.goal) > vt || Math.abs(v.cx - cxG) > vt || Math.abs(v.cy - cyG) > vt) busy = true;
   const view = currentView(v);
-  recordTrace(m.k, m.B);
+  recordTrace(m.k, m.B, beta);
 
   // --- overlap offsets (px), smoothed ---
   const toPx = (p) => [PH.L + (p[0] - view.x0) * view.scale, PH.T + (view.y1 - p[1]) * view.scale];
@@ -571,14 +575,44 @@ function update(dt) {
 
 // trace mode is desktop only: on the phone nothing is recorded or drawn (the trace is kept)
 function traceActive() { return state.trace.on && document.documentElement.dataset.layout !== "portrait"; }
-function recordTrace(k, B) {
-  if (!traceActive()) return;
-  const t = state.trace;
+// the parameters D_k depends on, this frame; in-between frames are interpolated from these
+// (detunings and beta linearly, the decay rates logarithmically)
+function traceParams(beta) {
+  return { beta, rings: state.rings.map((r) => ({ D: r.D.x, gi: r.gi, ge: r.ge })) };
+}
+function lerpParams(a, b, u) {
+  const lg = (x, y) => x * Math.pow(y / x, u);
+  return { beta: lerp(a.beta, b.beta, u),
+           rings: a.rings.map((r, i) => ({ D: lerp(r.D, b.rings[i].D, u), gi: lg(r.gi, b.rings[i].gi),
+                                           ge: lg(r.ge, b.rings[i].ge) })) };
+}
+function recordTrace(k, B, beta) {
+  if (!traceActive()) { state.trace.prev = null; return; }
+  const t = state.trace, P = traceParams(beta);
+  const prev = t.prev;
+  t.prev = { k, P, B: [B[0], B[1]] };
   if (t.lastK !== k) { t.segs.push({ k, pts: [] }); t.lastK = k; }   // new harmonic: a new piece
-  const pts = t.segs[t.segs.length - 1].pts, last = pts[pts.length - 1];
-  if (last && Math.hypot(B[0] - last[0], B[1] - last[1]) < TRACE_MIN_STEP_FRAC * state.view.goal) return;
-  pts.push([B[0], B[1]]);
-  if (++t.count <= TRACE_MAX_POINTS) return;
+  const seg = t.segs[t.segs.length - 1];
+  const minStep = TRACE_MIN_STEP_FRAC * state.view.goal, fill = TRACE_FILL_STEP_FRAC * state.view.goal;
+  const push = (q) => {
+    const last = seg.pts[seg.pts.length - 1];
+    if (last && Math.hypot(q[0] - last[0], q[1] - last[1]) < minStep) return;
+    seg.pts.push([q[0], q[1]]); t.count++;
+  };
+  // fill in between last frame and this one when the tip jumped (same harmonic and set of rings)
+  const fillBetween = (Pa, Ba, Pb, Bb, depth) => {
+    if (depth >= TRACE_FILL_MAX_DEPTH || Math.hypot(Bb[0] - Ba[0], Bb[1] - Ba[1]) <= fill) return;
+    const Pm = lerpParams(Pa, Pb, 0.5);
+    const Bm = computeModel(Pm.rings, Pm.beta, k).B;
+    fillBetween(Pa, Ba, Pm, Bm, depth + 1);
+    push(Bm);
+    fillBetween(Pm, Bm, Pb, Bb, depth + 1);
+  };
+  if (prev && prev.k === k && prev.P.rings.length === P.rings.length && seg.pts.length) {
+    fillBetween(prev.P, prev.B, P, B, 0);
+  }
+  push(B);
+  if (t.count <= TRACE_MAX_POINTS) return;
   const drop = Math.ceil(TRACE_MAX_POINTS / 10);       // drop the oldest tenth at once
   while (t.count > TRACE_MAX_POINTS - drop && t.segs.length) {
     const s0 = t.segs[0], n = Math.min(s0.pts.length, t.count - (TRACE_MAX_POINTS - drop));
@@ -589,7 +623,7 @@ function recordTrace(k, B) {
 }
 function clearTrace() {
   const t = state.trace;
-  t.segs = []; t.lastK = null; t.count = 0;
+  t.segs = []; t.lastK = null; t.count = 0; t.prev = null;
 }
 
 function currentView(v) {
